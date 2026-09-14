@@ -89,6 +89,28 @@ public class SettingsDialog extends JDialog {
         content.add(engineBox);
         content.add(Box.createVerticalStrut(16));
 
+        JLabel gpuLabel = makeLabel("Графика");
+        content.add(gpuLabel);
+        content.add(Box.createVerticalStrut(4));
+
+        JCheckBox gpuCheck = new JCheckBox("Использовать дискретную видеокарту (аппаратное ускорение)");
+        gpuCheck.setSelected(SettingsManager.getInstance().isHardwareAccelerationEnabled());
+        gpuCheck.setOpaque(false);
+        gpuCheck.setForeground(Theme.STARDUST);
+        gpuCheck.setFont(Theme.FONT_REGULAR);
+        gpuCheck.setFocusPainted(false);
+        gpuCheck.setAlignmentX(LEFT_ALIGNMENT);
+        gpuCheck.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        content.add(gpuCheck);
+        content.add(Box.createVerticalStrut(4));
+
+        JLabel gpuNote = new JLabel("Изменение применится после перезапуска браузера.");
+        gpuNote.setFont(Theme.FONT_SMALL);
+        gpuNote.setForeground(Theme.DIM);
+        gpuNote.setAlignmentX(LEFT_ALIGNMENT);
+        content.add(gpuNote);
+        content.add(Box.createVerticalStrut(16));
+
         JLabel logsLabel = makeLabel("Логи сохраняются в:");
         content.add(logsLabel);
         content.add(Box.createVerticalStrut(4));
@@ -125,6 +147,7 @@ public class SettingsDialog extends JDialog {
         save.addActionListener(e -> {
             SettingsManager.getInstance().setDownloadsFolder(dlField.getText().trim());
             SettingsManager.getInstance().setSearchEngine((String) engineBox.getSelectedItem());
+            SettingsManager.getInstance().setHardwareAccelerationEnabled(gpuCheck.isSelected());
             LOG.info("[SettingsDialog] Settings saved by user");
             dispose();
         });

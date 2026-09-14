@@ -2,10 +2,7 @@ package zvezdo4et.cometbrowser.controller;
 
 import zvezdo4et.cometbrowser.model.BrowserProfile;
 import zvezdo4et.cometbrowser.model.TabSession;
-import zvezdo4et.cometbrowser.service.DownloadManager;
-import zvezdo4et.cometbrowser.service.ProfileManager;
-import zvezdo4et.cometbrowser.service.SessionPersistenceService;
-import zvezdo4et.cometbrowser.service.SettingsManager;
+import zvezdo4et.cometbrowser.service.*;
 import zvezdo4et.cometbrowser.util.Theme;
 
 import javax.swing.Timer;
@@ -27,6 +24,7 @@ public class MainWindow extends JFrame {
     private static final Color DRAG_HIGHLIGHT = new Color(0x7C, 0x1F, 0x4A);
     private static final int MAX_TAB_TEXT_WIDTH = 200;
     private static final int TAB_GAP = 4;
+    private static final int RESIZE_MARGIN = 6;
 
     private JPanel titleBar;
     private JPanel profileBar;
@@ -43,6 +41,13 @@ public class MainWindow extends JFrame {
 
     private Rectangle normalBounds;
     private boolean isMaximized = false;
+
+    private final AWTEventListener resizeEventListener = this::handleResizeEvent;
+    private int activeResizeEdge = 0;
+    private boolean resizingWindow = false;
+    private Rectangle resizeStartBounds;
+    private Point resizeStartScreenPoint;
+    private BrowserPanel foregroundPanel;
 
     private final Map<String, BrowserPanel> tabPanels = new HashMap<>();
     private final Map<String, TabStrip> profileTabs = new HashMap<>();
@@ -74,6 +79,7 @@ public class MainWindow extends JFrame {
         });
 
         buildUI();
+        installWindowResize();
 
         sparkleGlassPane = new SparkleGlassPane();
         sparkleGlassPane.setOpaque(false);
@@ -107,6 +113,129 @@ public class MainWindow extends JFrame {
         }
     }
 
+    private void installWindowResize() {
+        Toolkit.getDefaultToolkit().addAWTEventListener(resizeEventListener,
+                AWTEvent.MOUSE_EVENT_MASK | AWTEvent.MOUSE_MOTION_EVENT_MASK);
+    }
+
+
+    private void setForegroundPanel(BrowserPanel bp) {
+        if (foregroundPanel == bp) {
+            if (bp != null) bp.setBackgrounded(false);
+            return;
+        }
+        if (foregroundPanel != null) foregroundPanel.setBackgrounded(true);
+        foregroundPanel = bp;
+        if (bp != null) bp.setBackgrounded(false);
+    }
+
+    private int computeResizeEdge(Point framePoint) {
+        if (isMaximized) return 0;
+        int w = getWidth();
+        int h = getHeight();
+        if (framePoint.x < -RESIZE_MARGIN || framePoint.y < -RESIZE_MARGIN
+                || framePoint.x > w + RESIZE_MARGIN || framePoint.y > h + RESIZE_MARGIN) {
+            return 0;
+        }
+        int edge = 0;
+        if (framePoint.x <= RESIZE_MARGIN) edge |= 1;
+        if (framePoint.x >= w - RESIZE_MARGIN) edge |= 2;
+        if (framePoint.y <= RESIZE_MARGIN) edge |= 4;
+        if (framePoint.y >= h - RESIZE_MARGIN) edge |= 8;
+        return edge;
+    }
+
+    private Cursor cursorForEdge(int edge) {
+        switch (edge) {
+            case 1:
+                return Cursor.getPredefinedCursor(Cursor.W_RESIZE_CURSOR);
+            case 2:
+                return Cursor.getPredefinedCursor(Cursor.E_RESIZE_CURSOR);
+            case 4:
+                return Cursor.getPredefinedCursor(Cursor.N_RESIZE_CURSOR);
+            case 8:
+                return Cursor.getPredefinedCursor(Cursor.S_RESIZE_CURSOR);
+            case 5:
+                return Cursor.getPredefinedCursor(Cursor.NW_RESIZE_CURSOR);
+            case 6:
+                return Cursor.getPredefinedCursor(Cursor.NE_RESIZE_CURSOR);
+            case 9:
+                return Cursor.getPredefinedCursor(Cursor.SW_RESIZE_CURSOR);
+            case 10:
+                return Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR);
+            default:
+                return Cursor.getDefaultCursor();
+        }
+    }
+
+    private void handleResizeEvent(AWTEvent event) {
+        if (!(event instanceof MouseEvent me)) return;
+        Object src = me.getSource();
+        if (!(src instanceof Component comp)) return;
+        if (SwingUtilities.getWindowAncestor(comp) != this) return;
+
+        switch (me.getID()) {
+            case MouseEvent.MOUSE_PRESSED -> {
+                if (!SwingUtilities.isLeftMouseButton(me)) return;
+                Point framePoint = SwingUtilities.convertPoint(comp, me.getPoint(), this);
+                int edge = computeResizeEdge(framePoint);
+                if (edge != 0) {
+                    resizingWindow = true;
+                    activeResizeEdge = edge;
+                    resizeStartBounds = getBounds();
+                    resizeStartScreenPoint = me.getLocationOnScreen();
+                }
+            }
+            case MouseEvent.MOUSE_DRAGGED -> {
+                if (resizingWindow && resizeStartBounds != null && resizeStartScreenPoint != null) {
+                    Point cur = me.getLocationOnScreen();
+                    int dx = cur.x - resizeStartScreenPoint.x;
+                    int dy = cur.y - resizeStartScreenPoint.y;
+                    int x = resizeStartBounds.x, y = resizeStartBounds.y;
+                    int w = resizeStartBounds.width, h = resizeStartBounds.height;
+                    Dimension min = getMinimumSize();
+
+                    if ((activeResizeEdge & 1) != 0) {
+                        int newW = Math.max(min.width, resizeStartBounds.width - dx);
+                        x = resizeStartBounds.x + (resizeStartBounds.width - newW);
+                        w = newW;
+                    }
+                    if ((activeResizeEdge & 2) != 0) {
+                        w = Math.max(min.width, resizeStartBounds.width + dx);
+                    }
+                    if ((activeResizeEdge & 4) != 0) {
+                        int newH = Math.max(min.height, resizeStartBounds.height - dy);
+                        y = resizeStartBounds.y + (resizeStartBounds.height - newH);
+                        h = newH;
+                    }
+                    if ((activeResizeEdge & 8) != 0) {
+                        h = Math.max(min.height, resizeStartBounds.height + dy);
+                    }
+
+                    setBounds(x, y, w, h);
+                }
+            }
+            case MouseEvent.MOUSE_RELEASED -> {
+                if (resizingWindow) {
+                    resizingWindow = false;
+                    activeResizeEdge = 0;
+                    resizeStartBounds = null;
+                    resizeStartScreenPoint = null;
+                    SettingsManager.getInstance().saveWindowBounds(getBounds(), false);
+                }
+            }
+            case MouseEvent.MOUSE_MOVED -> {
+                if (!resizingWindow) {
+                    Point framePoint = SwingUtilities.convertPoint(comp, me.getPoint(), this);
+                    int edge = computeResizeEdge(framePoint);
+                    setCursor(cursorForEdge(edge));
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
     private void buildUI() {
         setLayout(new BorderLayout());
 
@@ -133,6 +262,11 @@ public class MainWindow extends JFrame {
         titleBar.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
+                Point framePoint = SwingUtilities.convertPoint(titleBar, e.getPoint(), MainWindow.this);
+                if (computeResizeEdge(framePoint) != 0) {
+                    dragOffset = null;
+                    return;
+                }
                 dragOffset = e.getPoint();
             }
 
@@ -440,10 +574,11 @@ public class MainWindow extends JFrame {
         maximizeBtn.setText("\u25A1");
     }
 
-    private static class TabHeaderPanel extends JPanel {
+    private class TabHeaderPanel extends JPanel {
         JLabel titleLabel;
         boolean selected;
         boolean hovered;
+        Timer sparkleTimer;
 
         TabHeaderPanel() {
             super(new BorderLayout(4, 0));
@@ -463,6 +598,18 @@ public class MainWindow extends JFrame {
             }
             g2.dispose();
             super.paintComponent(g);
+        }
+
+        @Override
+        public void removeNotify() {
+            if (sparkleTimer != null) {
+                sparkleTimer.stop();
+                sparkleTimer = null;
+            }
+            if (sparkleGlassPane != null) {
+                sparkleGlassPane.setSparkleData(null, 0);
+            }
+            super.removeNotify();
         }
     }
 
@@ -920,30 +1067,45 @@ public class MainWindow extends JFrame {
     private void selectTab(TabStrip ts, String sessionId) {
         ts.select(sessionId);
         BrowserPanel bp = tabPanels.get(sessionId);
+        setForegroundPanel(bp);
         if (bp != null) {
             bp.forceRefreshWebView();
-            Timer kick = new Timer(120, ev -> bp.forceRefreshWebView());
-            kick.setRepeats(false);
-            kick.start();
+            int[] delays = {120, 300, 700};
+            for (int delay : delays) {
+                Timer kick = new Timer(delay, ev -> bp.forceRefreshWebView());
+                kick.setRepeats(false);
+                kick.start();
+            }
+        }
+    }
+
+    private void refreshProfilePanels(TabStrip ts) {
+        if (ts == null) return;
+        int[] delays = {50, 150, 350, 700, 1200, 2000};
+        for (int delay : delays) {
+            Timer t = new Timer(delay, ev -> {
+                for (String sessionId : ts.headers.keySet()) {
+                    BrowserPanel p = tabPanels.get(sessionId);
+                    if (p != null) p.forceRefreshWebView();
+                }
+            });
+            t.setRepeats(false);
+            t.start();
         }
     }
 
     private void switchToProfile(String profileId) {
         ensureProfileTabs(profileId);
         cardLayout.show(profileCards, profileId);
-        profileCards.revalidate();
+        profileCards.validate();
         profileCards.repaint();
 
         TabStrip ts = profileTabs.get(profileId);
-        if (ts != null && ts.selectedSessionId != null) {
-            BrowserPanel bp = tabPanels.get(ts.selectedSessionId);
-            if (bp != null) {
-                Timer kick = new Timer(120, ev -> bp.forceRefreshWebView());
-                kick.setRepeats(false);
-                kick.start();
-            }
-        }
-        LOG.info("[MainWindow] Switched to profile=" + profileId);
+        BrowserPanel bp = (ts != null && ts.selectedSessionId != null)
+                ? tabPanels.get(ts.selectedSessionId) : null;
+        setForegroundPanel(bp);
+
+        refreshProfilePanels(ts);
     }
 
     private void deleteProfile(BrowserProfile profile) {
@@ -952,7 +1114,6 @@ public class MainWindow extends JFrame {
             setStatus("Нельзя удалить последнюю планету.");
             return;
         }
-
         for (java.util.Iterator<Map.Entry<String, BrowserPanel>> it = tabPanels.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<String, BrowserPanel> entry = it.next();
             BrowserPanel bp = entry.getValue();
@@ -966,6 +1127,8 @@ public class MainWindow extends JFrame {
         TabStrip ts = profileTabs.remove(profile.getId());
         if (ts != null) profileCards.remove(ts.root);
 
+        WebViewEnvironmentManager.getInstance().destroyEnvironment(profile.getId());
+
         ProfileManager.getInstance().deleteProfile(profile.getId());
         List<BrowserProfile> remaining = ProfileManager.getInstance().getAllProfiles();
         selectedProfileId = remaining.get(0).getId();
@@ -973,6 +1136,7 @@ public class MainWindow extends JFrame {
         switchToProfile(selectedProfileId);
         setStatus("Планета «" + profile.getName() + "» удалена.");
         LOG.info("[MainWindow] Deleted profile=" + profile.getId());
+
     }
 
     private void openNewTab(String profileId, TabStrip ts) {
@@ -1214,19 +1378,25 @@ public class MainWindow extends JFrame {
     }
 
     private void attachSparkle(TabHeaderPanel header) {
-        Timer[] timer = {null};
-        int[] frame = {0};
-
         MouseAdapter sparkleAdapter = new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
-                if (timer[0] != null && timer[0].isRunning()) return;
-                timer[0] = new Timer(40, ev -> {
+                if (header.sparkleTimer != null && header.sparkleTimer.isRunning()) return;
+                int[] frame = {0};
+                header.sparkleTimer = new Timer(40, ev -> {
+                    if (!header.isDisplayable()) {
+                        if (header.sparkleTimer != null) {
+                            header.sparkleTimer.stop();
+                            header.sparkleTimer = null;
+                        }
+                        sparkleGlassPane.setSparkleData(null, 0);
+                        return;
+                    }
                     frame[0]++;
                     Point o = SwingUtilities.convertPoint(header, 0, 0, sparkleGlassPane);
                     sparkleGlassPane.setSparkleData(new Rectangle(o.x, o.y, header.getWidth(), header.getHeight()), frame[0]);
                 });
-                timer[0].start();
+                header.sparkleTimer.start();
             }
 
             @Override
@@ -1236,7 +1406,10 @@ public class MainWindow extends JFrame {
                 Point onHeader = SwingUtilities.convertPoint(src, p, header);
                 if (onHeader.x < 0 || onHeader.y < 0
                         || onHeader.x >= header.getWidth() || onHeader.y >= header.getHeight()) {
-                    if (timer[0] != null) timer[0].stop();
+                    if (header.sparkleTimer != null) {
+                        header.sparkleTimer.stop();
+                        header.sparkleTimer = null;
+                    }
                     sparkleGlassPane.setSparkleData(null, 0);
                 }
             }
@@ -1585,6 +1758,8 @@ public class MainWindow extends JFrame {
     private void onExit() {
         LOG.info("[MainWindow] Exiting...");
 
+        Toolkit.getDefaultToolkit().removeAWTEventListener(resizeEventListener);
+
         SettingsManager.getInstance().saveWindowBounds(
                 isMaximized ? normalBounds : getBounds(), isMaximized);
         saveLastActive();
@@ -1592,6 +1767,8 @@ public class MainWindow extends JFrame {
         for (Map.Entry<String, TabStrip> entry : profileTabs.entrySet())
             saveTabOrder(entry.getValue());
         for (BrowserPanel p : tabPanels.values()) p.dispose();
+
+        WebViewEnvironmentManager.getInstance().destroyAll();
 
         try {
             zvezdo4et.cometbrowser.native_.WebView2Thread.getInstance().submit(() -> null);

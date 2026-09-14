@@ -1,11 +1,9 @@
 package zvezdo4et.cometbrowser.controller;
 
+import com.sun.jna.Pointer;
 import zvezdo4et.cometbrowser.model.BrowserProfile;
 import zvezdo4et.cometbrowser.model.TabSession;
-import zvezdo4et.cometbrowser.service.BookmarkManager;
-import zvezdo4et.cometbrowser.service.DownloadManager;
-import zvezdo4et.cometbrowser.service.SessionPersistenceService;
-import zvezdo4et.cometbrowser.service.SettingsManager;
+import zvezdo4et.cometbrowser.service.*;
 import zvezdo4et.cometbrowser.util.Theme;
 
 import javax.swing.*;
@@ -50,6 +48,9 @@ public class BrowserPanel extends JPanel {
     private boolean disposed = false;
 
     private boolean webViewInitScheduled = false;
+    private boolean webViewCreationPending = false;
+    private String pendingInitialUrl;
+    private boolean backgrounded = false;
 
     public BrowserPanel(TabSession session, BrowserProfile profile) {
         this.session = session;
@@ -423,66 +424,130 @@ public class BrowserPanel extends JPanel {
     private void initWebView(String url) {
         if (disposed) return;
 
-        if (webView == null) {
-            String userDataFolder = profile.getDataDir() + File.separator + "webview2";
-            new File(userDataFolder).mkdirs();
-
-            webView = new WebView2Panel(userDataFolder, url);
-            webView.setPreferredSize(new Dimension(800, 600));
-
-            webView.setOnTitleChanged(t -> {
-                if (t == null || t.isBlank()) return;
-                title = t;
-                session.setTitle(t);
-                SessionPersistenceService.getInstance().updateSession(session);
-                if (onTitleChange != null) onTitleChange.accept(t);
-            });
-
-            webView.setOnUrlChanged(u -> {
-                addressBar.setText(u);
-                session.setUrl(u);
-                SessionPersistenceService.getInstance().updateSession(session);
-                updateNavButtons();
-                updateStarState();
-            });
-
-            webView.setOnLoadingChanged(isLoading -> {
-                progressBar.setIndeterminate(isLoading);
-                progressBar.setVisible(isLoading);
-                setReloadStopping(isLoading);
-                if (!isLoading) {
-                    updateNavButtons();
-                    webView.forceResize();
-                }
-            });
-
-            webView.setDownloadsFolder(SettingsManager.getInstance().getDownloadsFolder());
-            webView.setDownloadListener(new WebView2Panel.DownloadListener() {
-                @Override
-                public void onStarted(String url, String filePath, long totalBytes) {
-                    LOG.info("[BrowserPanel] Download started: " + url + " -> " + filePath);
-                    DownloadManager.getInstance().startNativeDownload(url, filePath, totalBytes);
-                }
-
-                @Override
-                public void onProgress(String filePath, long bytesReceived, long totalBytes) {
-                    DownloadManager.getInstance().updateProgress(filePath, bytesReceived, totalBytes);
-                }
-
-                @Override
-                public void onStateChanged(String filePath, int state) {
-                    DownloadManager.getInstance().updateState(filePath, state);
-                }
-            });
-
-        } else {
+        if (webView != null) {
             webView.navigate(url);
+            showWebView();
+            updateStarState();
+            LOG.info("[BrowserPanel] WebView2 navigate, session=" + session.getId() + " url=" + url);
+            return;
         }
+
+        pendingInitialUrl = url;
+
+        if (webViewCreationPending) return;
+
+        webViewCreationPending = true;
+        progressBar.setIndeterminate(true);
+        progressBar.setVisible(true);
+        setReloadStopping(true);
+
+        WebViewEnvironmentManager.getInstance().getOrCreateEnvironmentAsync(profile, sharedEnv -> {
+            webViewCreationPending = false;
+            if (disposed) return;
+
+            if (sharedEnv == null) {
+                LOG.warning("[BrowserPanel] Environment creation failed for profile=" + profile.getId());
+                progressBar.setVisible(false);
+                setReloadStopping(false);
+                Timer retry = new Timer(1000, ev -> initWebView(url));
+                retry.setRepeats(false);
+                retry.start();
+                return;
+            }
+
+            createWebView(sharedEnv, pendingInitialUrl);
+        });
+    }
+
+    private void createWebView(Pointer sharedEnv, String url) {
+        String userDataFolder = profile.getDataDir() + File.separator + "webview2";
+        new File(userDataFolder).mkdirs();
+
+        webView = new WebView2Panel(userDataFolder, url, sharedEnv);
+        webView.setPreferredSize(new Dimension(800, 600));
+
+        webView.setOnTitleChanged(t -> {
+            if (t == null || t.isBlank()) return;
+            title = t;
+            session.setTitle(t);
+            SessionPersistenceService.getInstance().updateSession(session);
+            if (onTitleChange != null) onTitleChange.accept(t);
+        });
+
+        webView.setOnUrlChanged(u -> {
+            addressBar.setText(u);
+            session.setUrl(u);
+            SessionPersistenceService.getInstance().updateSession(session);
+            updateNavButtons();
+            updateStarState();
+        });
+
+        webView.setOnLoadingChanged(isLoading -> {
+            progressBar.setIndeterminate(isLoading);
+            progressBar.setVisible(isLoading);
+            setReloadStopping(isLoading);
+            if (!isLoading) {
+                updateNavButtons();
+                webView.forceResize();
+            }
+        });
+
+        webView.setOnNewWindowRequested(newUrl -> {
+            if (newUrl == null || newUrl.isBlank()) return;
+            if (onOpenNewTab != null) {
+                onOpenNewTab.accept(newUrl);
+            }
+        });
+
+        webView.setDownloadsFolder(SettingsManager.getInstance().getDownloadsFolder());
+        webView.setDownloadListener(new WebView2Panel.DownloadListener() {
+            @Override
+            public void onStarted(String url, String filePath, long totalBytes) {
+                LOG.info("[BrowserPanel] Download started: " + url + " -> " + filePath);
+                DownloadManager.getInstance().startNativeDownload(url, filePath, totalBytes);
+            }
+
+            @Override
+            public void onProgress(String filePath, long bytesReceived, long totalBytes) {
+                DownloadManager.getInstance().updateProgress(filePath, bytesReceived, totalBytes);
+            }
+
+            @Override
+            public void onStateChanged(String filePath, int state) {
+                DownloadManager.getInstance().updateState(filePath, state);
+            }
+        });
+
+        webView.setBackgroundState(backgrounded);
 
         showWebView();
         updateStarState();
         LOG.info("[BrowserPanel] WebView2 initialized, session=" + session.getId()
                 + " url=" + url);
+
+        Timer[] retries = new Timer[3];
+        int[] delays = {150, 400, 900};
+        for (int i = 0; i < delays.length; i++) {
+            Timer t = new Timer(delays[i], ev -> {
+                if (!disposed && webView != null) {
+                    webView.forceResize();
+                }
+            });
+            t.setRepeats(false);
+            t.start();
+            retries[i] = t;
+        }
+    }
+
+    public void setBackgrounded(boolean backgrounded) {
+        this.backgrounded = backgrounded;
+        if (webView != null) {
+            webView.setBackgroundState(backgrounded);
+        }
+    }
+
+    public boolean isBackgrounded() {
+        return backgrounded;
     }
 
     private void updateNavButtons() {

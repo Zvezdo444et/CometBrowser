@@ -37,8 +37,28 @@ public interface CometWebView2Library extends StdCallLibrary {
         void invoke(WString filePath, int state, Pointer userData);
     }
 
+    interface NewWindowRequestedCallback extends Callback {
+        void invoke(WString url, Pointer userData);
+    }
+
+    interface EnvironmentReadyCallback extends Callback {
+        void invoke(Pointer wrapper, boolean success, Pointer userData);
+    }
+
+    Pointer CometWV2_CreateEnvironment(WString userDataFolder);
+
+    Pointer CometWV2_CreateEnvironmentAsync(
+            WString userDataFolder,
+            EnvironmentReadyCallback onReady,
+            Pointer userData);
+
+    boolean CometWV2_IsEnvironmentReady(Pointer env);
+
+    void CometWV2_DestroyEnvironment(Pointer env);
+
     Pointer CometWV2_Create(
             HWND parentHwnd,
+            Pointer sharedEnv,
             WString userDataFolder,
             WString initialUrl,
             TitleChangedCallback onTitleChanged,
@@ -75,4 +95,10 @@ public interface CometWebView2Library extends StdCallLibrary {
                                       DownloadProgressCallback onProgress,
                                       DownloadStateChangedCallback onStateChanged,
                                       Pointer userData);
+
+    void CometWV2_SetNewWindowCallback(Pointer wv,
+                                       NewWindowRequestedCallback callback,
+                                       Pointer userData);
+
+    void CometWV2_SetAdditionalBrowserArguments(WString args);
 }

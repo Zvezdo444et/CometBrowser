@@ -73,6 +73,7 @@ public class SettingsManager {
     }
 
     public Rectangle getWindowBounds() {
+        if (!initialized) initialize();
         if (!data.containsKey("windowX")) return null;
         int x = ((Number) data.get("windowX")).intValue();
         int y = ((Number) data.get("windowY")).intValue();
@@ -82,6 +83,7 @@ public class SettingsManager {
     }
 
     public boolean isWindowMaximized() {
+        if (!initialized) initialize();
         return Boolean.TRUE.equals(data.get("windowMaximized"));
     }
 
@@ -92,14 +94,17 @@ public class SettingsManager {
     }
 
     public String getLastProfileId() {
+        if (!initialized) initialize();
         return (String) data.get("lastProfileId");
     }
 
     public String getLastSessionId() {
+        if (!initialized) initialize();
         return (String) data.get("lastSessionId");
     }
 
     public String getDownloadsFolder() {
+        if (!initialized) initialize();
         String val = (String) data.get("downloadsFolder");
         if (val == null) {
             val = System.getProperty("user.home") + File.separator + "Downloads";
@@ -113,11 +118,24 @@ public class SettingsManager {
     }
 
     public String getSearchEngine() {
+        if (!initialized) initialize();
         return (String) data.getOrDefault("searchEngine", "google");
     }
 
     public void setSearchEngine(String engine) {
         data.put("searchEngine", engine);
+        save();
+    }
+
+    public boolean isHardwareAccelerationEnabled() {
+        if (!initialized) initialize();
+        Object v = data.get("hardwareAcceleration");
+        if (v == null) return true;
+        return Boolean.TRUE.equals(v);
+    }
+
+    public void setHardwareAccelerationEnabled(boolean enabled) {
+        data.put("hardwareAcceleration", enabled);
         save();
     }
 

@@ -42,11 +42,15 @@ public class WebView2Panel extends Canvas {
 
     private final String userDataFolder;
     private String initialUrl;
+    private final Pointer sharedEnv;
     private String downloadsFolder;
+
+    private volatile boolean backgroundState = false;
 
     private Consumer<String> onTitleChanged;
     private Consumer<String> onUrlChanged;
     private Consumer<Boolean> onLoadingChanged;
+    private Consumer<String> onNewWindowRequested;
     private DownloadListener downloadListener;
 
     private CometWebView2Library.TitleChangedCallback titleCb;
@@ -55,12 +59,14 @@ public class WebView2Panel extends Canvas {
     private CometWebView2Library.DownloadStartedCallback downloadStartedCb;
     private CometWebView2Library.DownloadProgressCallback downloadProgressCb;
     private CometWebView2Library.DownloadStateChangedCallback downloadStateCb;
+    private CometWebView2Library.NewWindowRequestedCallback newWindowCb;
 
     private final Timer resizeDebounce;
 
-    public WebView2Panel(String userDataFolder, String initialUrl) {
+    public WebView2Panel(String userDataFolder, String initialUrl, Pointer sharedEnv) {
         this.userDataFolder = userDataFolder;
         this.initialUrl = initialUrl;
+        this.sharedEnv = sharedEnv;
         setBackground(Color.BLACK);
         setMinimumSize(new Dimension(1, 1));
 
@@ -81,7 +87,8 @@ public class WebView2Panel extends Canvas {
             }
         });
 
-        LOG.info("[WebView2Panel] Created for userDataFolder=" + userDataFolder + " initialUrl=" + initialUrl);
+        LOG.info("[WebView2Panel] Created for userDataFolder=" + userDataFolder + " initialUrl=" + initialUrl
+                + " sharedEnv=" + sharedEnv);
     }
 
     public void setOnTitleChanged(Consumer<String> cb) {
@@ -96,12 +103,31 @@ public class WebView2Panel extends Canvas {
         this.onLoadingChanged = cb;
     }
 
+    public void setOnNewWindowRequested(Consumer<String> cb) {
+        this.onNewWindowRequested = cb;
+    }
+
     public void setDownloadsFolder(String folder) {
         this.downloadsFolder = folder;
     }
 
     public void setDownloadListener(DownloadListener l) {
         this.downloadListener = l;
+    }
+
+    public void setBackgroundState(boolean inBackground) {
+        this.backgroundState = inBackground;
+        Pointer h = handle;
+        if (h == null) return;
+        boolean visible = !inBackground;
+        WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_SetVisible(h, visible));
+        if (!inBackground) {
+            forceResize();
+        }
+    }
+
+    public boolean isBackgroundState() {
+        return backgroundState;
     }
 
     @Override
@@ -133,7 +159,8 @@ public class WebView2Panel extends Canvas {
             if (h != null) {
                 lastResizeW = -1;
                 lastResizeH = -1;
-                WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_SetVisible(h, true));
+                boolean visible = !backgroundState;
+                WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_SetVisible(h, visible));
                 SwingUtilities.invokeLater(() -> {
                     Timer t = new Timer(100, ev -> doResizeFromEdt());
                     t.setRepeats(false);
@@ -173,6 +200,14 @@ public class WebView2Panel extends Canvas {
             if (onLoadingChanged != null) SwingUtilities.invokeLater(() -> onLoadingChanged.accept(isLoading));
         };
 
+        newWindowCb = (url, userData) -> {
+            String s = url == null ? "" : url.toString();
+            LOG.info("[WebView2Panel] New window requested: " + s);
+            if (onNewWindowRequested != null && !s.isBlank()) {
+                SwingUtilities.invokeLater(() -> onNewWindowRequested.accept(s));
+            }
+        };
+
         downloadStartedCb = (url, filePath, totalBytes, userData) -> {
             String u = url == null ? "" : url.toString();
             String fp = filePath == null ? "" : filePath.toString();
@@ -200,14 +235,14 @@ public class WebView2Panel extends Canvas {
 
         WebView2Thread.getInstance().submitAsync(() -> {
             Pointer h = lib.CometWV2_Create(
-                    hwnd, udf, url, titleCb, urlCb, loadingCb, Pointer.NULL);
+                    hwnd, sharedEnv, udf, url, titleCb, urlCb, loadingCb, Pointer.NULL);
             handle = h;
             if (h == null) {
                 LOG.severe("[WebView2Panel] CometWV2_Create returned NULL for " + userDataFolder);
                 return;
             }
             LOG.info("[WebView2Panel] CometWV2_Create OK handle=" + h
-                    + " hwnd=0x" + Long.toHexString(capturedHwnd));
+                    + " hwnd=0x" + Long.toHexString(capturedHwnd) + " sharedEnv=" + sharedEnv);
 
             try {
                 if (downloadsFolder != null) {
@@ -218,13 +253,20 @@ public class WebView2Panel extends Canvas {
                 LOG.warning("[WebView2Panel] Native library does not support download callbacks: " + ex.getMessage());
             }
 
+            try {
+                lib.CometWV2_SetNewWindowCallback(h, newWindowCb, Pointer.NULL);
+            } catch (UnsatisfiedLinkError ex) {
+                LOG.warning("[WebView2Panel] Native library does not support new window callback: " + ex.getMessage());
+            }
+
             RECT rc = new RECT();
             if (User32.INSTANCE.GetClientRect(new HWND(Pointer.createConstant(capturedHwnd)), rc)) {
                 int w = rc.right - rc.left;
                 int ht = rc.bottom - rc.top;
                 if (w > 0 && ht > 0) {
                     lib.CometWV2_Resize(h, 0, 0, w, ht);
-                    lib.CometWV2_SetVisible(h, true);
+                    lib.CometWV2_SetVisible(h, !backgroundState);
+                    SwingUtilities.invokeLater(this::forceResize);
                     return;
                 }
             }
@@ -232,6 +274,7 @@ public class WebView2Panel extends Canvas {
                 Timer t = new Timer(150, ev -> doResizeFromEdt());
                 t.setRepeats(false);
                 t.start();
+                forceResize();
             });
         });
     }
@@ -260,7 +303,7 @@ public class WebView2Panel extends Canvas {
         final int fw = w, fht = ht;
         WebView2Thread.getInstance().submitAsync(() -> {
             lib.CometWV2_Resize(h, 0, 0, fw, fht);
-            lib.CometWV2_SetVisible(h, true);
+            lib.CometWV2_SetVisible(h, !backgroundState);
             SwingUtilities.invokeLater(() -> {
                 resizePending = false;
                 if (!isDisplayable()) return;
@@ -333,6 +376,11 @@ public class WebView2Panel extends Canvas {
 
     public void forceResize() {
         SwingUtilities.invokeLater(() -> {
+            if (!isDisplayable()) return;
+            if (isVisible()) {
+                setVisible(false);
+                setVisible(true);
+            }
             lastResizeW = -1;
             lastResizeH = -1;
             Timer t = new Timer(80, ev -> doResizeFromEdt());

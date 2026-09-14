@@ -34,6 +34,15 @@ static wchar_t* DupWide(const wchar_t *s) {
     return copy;
 }
 
+typedef void (*EnvReadyCallback)(void *wrapper, BOOL success, void *userData);
+
+typedef struct EnvWrapper {
+    ICoreWebView2Environment *env;
+    volatile BOOL ready;
+    EnvReadyCallback onReady;
+    void *userData;
+} EnvWrapper;
+
 typedef struct WebView2Handle {
     ICoreWebView2Environment  *env;
     ICoreWebView2Controller   *controller;
@@ -48,21 +57,67 @@ typedef struct WebView2Handle {
     void (*onDownloadStarted)(const wchar_t* url, const wchar_t* filePath, long long totalBytes, void* userData);
     void (*onDownloadProgress)(const wchar_t* filePath, long long bytesReceived, long long totalBytes, void* userData);
     void (*onDownloadStateChanged)(const wchar_t* filePath, int state, void* userData);
+    void (*onNewWindowRequested)(const wchar_t* url, void* userData);
     void *userData;
     void *downloadUserData;
+    void *newWindowUserData;
 } WebView2Handle;
 
-/* ---- Forward declarations of all handler structs ---- */
+typedef struct EnvCreateHandler       EnvCreateHandler;
 typedef struct EnvHandler             EnvHandler;
 typedef struct CtrlHandler            CtrlHandler;
 typedef struct TitleHandler           TitleHandler;
 typedef struct NavStartHandler        NavStartHandler;
 typedef struct NavCompHandler         NavCompHandler;
+typedef struct NewWindowHandler       NewWindowHandler;
 typedef struct DownloadStartHandler   DownloadStartHandler;
 typedef struct DownloadProgressHandler DownloadProgressHandler;
 typedef struct DownloadStateHandler   DownloadStateHandler;
 
-/* ---- EnvHandler ---- */
+static void CreateControllerFromEnv(WebView2Handle *wv, ICoreWebView2Environment *env);
+
+struct EnvCreateHandler {
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl *lpVtbl;
+    LONG ref;
+    EnvWrapper *wrapper;
+};
+
+static HRESULT STDMETHODCALLTYPE EnvCreateHandler_QueryInterface(
+        ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *this_,
+        REFIID riid, void **ppv) { (void)riid; *ppv = this_; return S_OK; }
+static ULONG STDMETHODCALLTYPE EnvCreateHandler_AddRef(
+        ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *this_) {
+    return ++((EnvCreateHandler*)this_)->ref;
+}
+static ULONG STDMETHODCALLTYPE EnvCreateHandler_Release(
+        ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *this_) {
+    LONG r = --((EnvCreateHandler*)this_)->ref;
+    if (r == 0) HeapFree(GetProcessHeap(), 0, this_);
+    return r;
+}
+static HRESULT STDMETHODCALLTYPE EnvCreateHandler_Invoke(
+        ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *this_,
+        HRESULT hr, ICoreWebView2Environment *env) {
+    EnvCreateHandler *self = (EnvCreateHandler*)this_;
+    BOOL success = FALSE;
+    DbgLog("[CometWV2] EnvCreateHandler_Invoke hr=0x%08lX env=%p\n", (long)hr, (void*)env);
+    if (SUCCEEDED(hr) && env) {
+        self->wrapper->env = env;
+        env->lpVtbl->AddRef(env);
+        success = TRUE;
+    }
+    self->wrapper->ready = TRUE;
+    if (self->wrapper->onReady) {
+        self->wrapper->onReady(self->wrapper, success, self->wrapper->userData);
+    }
+    return S_OK;
+}
+
+static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl g_envCreateVtbl = {
+    EnvCreateHandler_QueryInterface, EnvCreateHandler_AddRef,
+    EnvCreateHandler_Release, EnvCreateHandler_Invoke
+};
+
 struct EnvHandler {
     ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl *lpVtbl;
     LONG   ref;
@@ -90,7 +145,6 @@ static HRESULT STDMETHODCALLTYPE EnvHandler_Invoke(
         ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *this_,
         HRESULT hr, ICoreWebView2Environment *env);
 
-/* ---- CtrlHandler ---- */
 struct CtrlHandler {
     ICoreWebView2CreateCoreWebView2ControllerCompletedHandlerVtbl *lpVtbl;
     LONG            ref;
@@ -114,7 +168,6 @@ static HRESULT STDMETHODCALLTYPE CtrlHandler_Invoke(
         ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *this_,
         HRESULT hr, ICoreWebView2Controller *controller);
 
-/* ---- TitleHandler ---- */
 struct TitleHandler {
     ICoreWebView2DocumentTitleChangedEventHandlerVtbl *lpVtbl;
     LONG            ref;
@@ -149,7 +202,6 @@ static HRESULT STDMETHODCALLTYPE TitleHandler_Invoke(
     return S_OK;
 }
 
-/* ---- NavStartHandler ---- */
 struct NavStartHandler {
     ICoreWebView2NavigationStartingEventHandlerVtbl *lpVtbl;
     LONG            ref;
@@ -186,7 +238,6 @@ static HRESULT STDMETHODCALLTYPE NavStartHandler_Invoke(
     return S_OK;
 }
 
-/* ---- NavCompHandler ---- */
 struct NavCompHandler {
     ICoreWebView2NavigationCompletedEventHandlerVtbl *lpVtbl;
     LONG            ref;
@@ -215,7 +266,41 @@ static HRESULT STDMETHODCALLTYPE NavCompHandler_Invoke(
     return S_OK;
 }
 
-/* ---- DownloadProgressHandler ---- */
+struct NewWindowHandler {
+    ICoreWebView2NewWindowRequestedEventHandlerVtbl *lpVtbl;
+    LONG            ref;
+    WebView2Handle *wv;
+};
+
+static HRESULT STDMETHODCALLTYPE NewWindowHandler_QueryInterface(
+        ICoreWebView2NewWindowRequestedEventHandler *this_,
+        REFIID riid, void **ppv) { (void)riid; *ppv = this_; return S_OK; }
+static ULONG STDMETHODCALLTYPE NewWindowHandler_AddRef(
+        ICoreWebView2NewWindowRequestedEventHandler *this_) {
+    return ++((NewWindowHandler*)this_)->ref;
+}
+static ULONG STDMETHODCALLTYPE NewWindowHandler_Release(
+        ICoreWebView2NewWindowRequestedEventHandler *this_) {
+    LONG r = --((NewWindowHandler*)this_)->ref;
+    if (r == 0) HeapFree(GetProcessHeap(), 0, this_);
+    return r;
+}
+static HRESULT STDMETHODCALLTYPE NewWindowHandler_Invoke(
+        ICoreWebView2NewWindowRequestedEventHandler *this_,
+        ICoreWebView2 *sender, ICoreWebView2NewWindowRequestedEventArgs *args) {
+    (void)sender;
+    NewWindowHandler *self = (NewWindowHandler*)this_;
+    LPWSTR uri = NULL;
+    args->lpVtbl->get_Uri(args, &uri);
+    DbgLog("[CometWV2] NewWindowRequested uri=%ls\n", uri ? uri : L"(null)");
+    if (self->wv->onNewWindowRequested && uri) {
+        self->wv->onNewWindowRequested(uri, self->wv->newWindowUserData);
+    }
+    args->lpVtbl->put_Handled(args, TRUE);
+    if (uri) CoTaskMemFree(uri);
+    return S_OK;
+}
+
 struct DownloadProgressHandler {
     ICoreWebView2BytesReceivedChangedEventHandlerVtbl *lpVtbl;
     LONG                        ref;
@@ -250,7 +335,6 @@ static HRESULT STDMETHODCALLTYPE DownloadProgressHandler_Invoke(
     return S_OK;
 }
 
-/* ---- DownloadStateHandler ---- */
 struct DownloadStateHandler {
     ICoreWebView2StateChangedEventHandlerVtbl *lpVtbl;
     LONG                        ref;
@@ -284,7 +368,6 @@ static HRESULT STDMETHODCALLTYPE DownloadStateHandler_Invoke(
     return S_OK;
 }
 
-/* ---- DownloadStartHandler ---- */
 struct DownloadStartHandler {
     ICoreWebView2DownloadStartingEventHandlerVtbl *lpVtbl;
     LONG            ref;
@@ -314,14 +397,6 @@ static ICoreWebView2StateChangedEventHandlerVtbl g_downloadStateVtbl = {
     DownloadStateHandler_Release, DownloadStateHandler_Invoke
 };
 
-/*
- * FIXED: ICoreWebView2DownloadStartingEventArgs has NO get_Uri member.
- * The URI (and total size) must be read from the ICoreWebView2DownloadOperation
- * object obtained via args->lpVtbl->get_DownloadOperation(). The previous
- * version referenced an undeclared `op` identifier and duplicated/leaked a
- * separate `download` object — both are removed below; there is now a single,
- * properly declared `op` used throughout the function.
- */
 static HRESULT STDMETHODCALLTYPE DownloadStartHandler_Invoke(
         ICoreWebView2DownloadStartingEventHandler *this_,
         ICoreWebView2 *sender, ICoreWebView2DownloadStartingEventArgs *args) {
@@ -433,7 +508,6 @@ static ICoreWebView2DownloadStartingEventHandlerVtbl g_downloadStartVtbl = {
     DownloadStartHandler_Release, DownloadStartHandler_Invoke
 };
 
-/* ---- Vtables (defined once, file-scope static) ---- */
 static ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandlerVtbl g_envVtbl = {
     EnvHandler_QueryInterface, EnvHandler_AddRef, EnvHandler_Release, EnvHandler_Invoke
 };
@@ -449,8 +523,19 @@ static ICoreWebView2NavigationStartingEventHandlerVtbl g_navStartVtbl = {
 static ICoreWebView2NavigationCompletedEventHandlerVtbl g_navCompVtbl = {
     NavCompHandler_QueryInterface, NavCompHandler_AddRef, NavCompHandler_Release, NavCompHandler_Invoke
 };
+static ICoreWebView2NewWindowRequestedEventHandlerVtbl g_newWindowVtbl = {
+    NewWindowHandler_QueryInterface, NewWindowHandler_AddRef, NewWindowHandler_Release, NewWindowHandler_Invoke
+};
 
-/* ---- CtrlHandler_Invoke: wires events, sets bounds, navigates ---- */
+static void CreateControllerFromEnv(WebView2Handle *wv, ICoreWebView2Environment *env) {
+    CtrlHandler *ch = (CtrlHandler*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(CtrlHandler));
+    ch->lpVtbl = &g_ctrlVtbl;
+    ch->ref = 1;
+    ch->wv = wv;
+    env->lpVtbl->CreateCoreWebView2Controller(env, wv->hwnd,
+        (ICoreWebView2CreateCoreWebView2ControllerCompletedHandler*)ch);
+}
+
 static HRESULT STDMETHODCALLTYPE CtrlHandler_Invoke(
         ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *this_,
         HRESULT hr, ICoreWebView2Controller *controller) {
@@ -486,6 +571,13 @@ static HRESULT STDMETHODCALLTYPE CtrlHandler_Invoke(
     nc->wv = wv;
     wv->webview->lpVtbl->add_NavigationCompleted(wv->webview,
         (ICoreWebView2NavigationCompletedEventHandler*)nc, &token);
+
+    NewWindowHandler *nw = (NewWindowHandler*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(NewWindowHandler));
+    nw->lpVtbl = &g_newWindowVtbl;
+    nw->ref = 1;
+    nw->wv = wv;
+    wv->webview->lpVtbl->add_NewWindowRequested(wv->webview,
+        (ICoreWebView2NewWindowRequestedEventHandler*)nw, &token);
 
     {
         ICoreWebView2_4 *webview4 = NULL;
@@ -523,7 +615,6 @@ static HRESULT STDMETHODCALLTYPE CtrlHandler_Invoke(
     return S_OK;
 }
 
-/* ---- EnvHandler_Invoke: creates controller after env is ready ---- */
 static HRESULT STDMETHODCALLTYPE EnvHandler_Invoke(
         ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler *this_,
         HRESULT hr, ICoreWebView2Environment *env) {
@@ -534,23 +625,119 @@ static HRESULT STDMETHODCALLTYPE EnvHandler_Invoke(
 
     wv->env = env;
     env->lpVtbl->AddRef(env);
-
-    CtrlHandler *ch = (CtrlHandler*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(CtrlHandler));
-    ch->lpVtbl = &g_ctrlVtbl;
-    ch->ref = 1;
-    ch->wv = wv;
-
-    env->lpVtbl->CreateCoreWebView2Controller(env, wv->hwnd,
-        (ICoreWebView2CreateCoreWebView2ControllerCompletedHandler*)ch);
+    CreateControllerFromEnv(wv, env);
     return S_OK;
 }
 
-/* ──────────────────────────────────────────────────────────
- *  Exported API
- * ────────────────────────────────────────────────────────── */
+__declspec(dllexport) void CometWV2_SetAdditionalBrowserArguments(const wchar_t *args) {
+    if (args && args[0] != L'\0') {
+        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args);
+        DbgLog("[CometWV2] Additional browser arguments set: %ls\n", args);
+    } else {
+        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", NULL);
+        DbgLog("[CometWV2] Additional browser arguments cleared\n");
+    }
+}
+
+__declspec(dllexport) EnvWrapper* CometWV2_CreateEnvironment(const wchar_t *userDataFolder) {
+    EnvWrapper *wrapper = (EnvWrapper*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(EnvWrapper));
+    if (!wrapper) return NULL;
+
+    EnvCreateHandler *eh = (EnvCreateHandler*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(EnvCreateHandler));
+    if (!eh) {
+        HeapFree(GetProcessHeap(), 0, wrapper);
+        return NULL;
+    }
+    eh->lpVtbl = &g_envCreateVtbl;
+    eh->ref = 1;
+    eh->wrapper = wrapper;
+
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
+        NULL, userDataFolder, NULL,
+        (ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*)eh);
+
+    DbgLog("[CometWV2] CometWV2_CreateEnvironment hr=0x%08lX userDataFolder=%ls\n",
+           (long)hr, userDataFolder ? userDataFolder : L"(null)");
+
+    if (FAILED(hr)) {
+        HeapFree(GetProcessHeap(), 0, eh);
+        HeapFree(GetProcessHeap(), 0, wrapper);
+        return NULL;
+    }
+
+    MSG msg;
+    int spins = 0;
+    while (!wrapper->ready && spins < 6000) {
+        if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        } else {
+            Sleep(2);
+        }
+        spins++;
+    }
+
+    if (!wrapper->env) {
+        DbgLog("[CometWV2] CometWV2_CreateEnvironment timed out or failed\n");
+        HeapFree(GetProcessHeap(), 0, wrapper);
+        return NULL;
+    }
+
+    return wrapper;
+}
+
+__declspec(dllexport) EnvWrapper* CometWV2_CreateEnvironmentAsync(
+        const wchar_t *userDataFolder,
+        EnvReadyCallback onReady,
+        void *userData) {
+    EnvWrapper *wrapper = (EnvWrapper*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(EnvWrapper));
+    if (!wrapper) return NULL;
+    wrapper->onReady = onReady;
+    wrapper->userData = userData;
+
+    EnvCreateHandler *eh = (EnvCreateHandler*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(EnvCreateHandler));
+    if (!eh) {
+        HeapFree(GetProcessHeap(), 0, wrapper);
+        return NULL;
+    }
+    eh->lpVtbl = &g_envCreateVtbl;
+    eh->ref = 1;
+    eh->wrapper = wrapper;
+
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
+        NULL, userDataFolder, NULL,
+        (ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*)eh);
+
+    DbgLog("[CometWV2] CometWV2_CreateEnvironmentAsync hr=0x%08lX userDataFolder=%ls\n",
+           (long)hr, userDataFolder ? userDataFolder : L"(null)");
+
+    if (FAILED(hr)) {
+        HeapFree(GetProcessHeap(), 0, eh);
+        wrapper->ready = TRUE;
+        if (onReady) onReady(wrapper, FALSE, userData);
+        return wrapper;
+    }
+
+    return wrapper;
+}
+
+__declspec(dllexport) BOOL CometWV2_IsEnvironmentReady(EnvWrapper *wrapper) {
+    return wrapper && wrapper->ready && wrapper->env != NULL;
+}
+
+__declspec(dllexport) void CometWV2_DestroyEnvironment(EnvWrapper *wrapper) {
+    if (!wrapper) return;
+    DbgLog("[CometWV2] CometWV2_DestroyEnvironment wrapper=%p\n", (void*)wrapper);
+    if (wrapper->env) {
+        wrapper->env->lpVtbl->Release(wrapper->env);
+        wrapper->env = NULL;
+    }
+    HeapFree(GetProcessHeap(), 0, wrapper);
+}
 
 __declspec(dllexport) WebView2Handle* CometWV2_Create(
         HWND parentHwnd,
+        EnvWrapper *sharedEnv,
         const wchar_t *userDataFolder,
         const wchar_t *initialUrl,
         void (*onTitleChanged)(const wchar_t*, void*),
@@ -568,6 +755,16 @@ __declspec(dllexport) WebView2Handle* CometWV2_Create(
     wv->onLoadingChanged = onLoadingChanged;
     wv->userData         = userData;
     if (initialUrl) wcsncpy(wv->pendingUrl, initialUrl, 2047);
+
+    if (sharedEnv && sharedEnv->env) {
+        wv->env = sharedEnv->env;
+        wv->env->lpVtbl->AddRef(wv->env);
+        DbgLog("[CometWV2] CometWV2_Create using shared environment=%p hwnd=%p initialUrl=%ls\n",
+               (void*)sharedEnv->env, (void*)parentHwnd,
+               initialUrl ? initialUrl : L"(null)");
+        CreateControllerFromEnv(wv, wv->env);
+        return wv;
+    }
 
     EnvHandler *eh = (EnvHandler*)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(EnvHandler));
     if (!eh) {
@@ -614,6 +811,15 @@ __declspec(dllexport) void CometWV2_SetDownloadCallback(
     wv->onDownloadProgress     = onDownloadProgress;
     wv->onDownloadStateChanged = onDownloadStateChanged;
     wv->downloadUserData       = userData;
+}
+
+__declspec(dllexport) void CometWV2_SetNewWindowCallback(
+        WebView2Handle *wv,
+        void (*onNewWindowRequested)(const wchar_t*, void*),
+        void *userData) {
+    if (!wv) return;
+    wv->onNewWindowRequested = onNewWindowRequested;
+    wv->newWindowUserData    = userData;
 }
 
 __declspec(dllexport) void CometWV2_Navigate(WebView2Handle *wv, const wchar_t *url) {
@@ -676,21 +882,22 @@ __declspec(dllexport) void CometWV2_Stop(WebView2Handle *wv) {
     wv->webview->lpVtbl->Stop(wv->webview);
 }
 
+__declspec(dllexport) BOOL CometWV2_IsReady(WebView2Handle *wv) {
+    if (!wv) return FALSE;
+    return wv->ready;
+}
+
 __declspec(dllexport) void CometWV2_ExecuteScript(
         WebView2Handle *wv,
         const wchar_t *script,
         void (*callback)(const wchar_t* result, void* userData),
         void *userData) {
-    if (!wv || !wv->webview || !script) return;
-    /* Simple fire-and-forget execution; result handling can be wired via
-       ICoreWebView2ExecuteScriptCompletedHandler if the caller needs the
-       return value. Left as a stub matching original scope of this file. */
-    (void)callback;
-    (void)userData;
+    (void)wv; (void)script; (void)callback; (void)userData;
 }
 
-__declspec(dllexport) void CometWV2_Close(WebView2Handle *wv) {
+__declspec(dllexport) void CometWV2_Destroy(WebView2Handle *wv) {
     if (!wv) return;
+    DbgLog("[CometWV2] CometWV2_Destroy wv=%p controller=%p\n", (void*)wv, (void*)wv->controller);
     if (wv->controller) {
         wv->controller->lpVtbl->Close(wv->controller);
         wv->controller->lpVtbl->Release(wv->controller);
