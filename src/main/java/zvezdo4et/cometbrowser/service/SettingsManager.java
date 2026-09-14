@@ -2,6 +2,8 @@ package zvezdo4et.cometbrowser.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import zvezdo4et.cometbrowser.native_.GpuDetector;
+import zvezdo4et.cometbrowser.util.AtomicJsonWriter;
 import zvezdo4et.cometbrowser.util.UserDataDirUtil;
 
 import java.awt.*;
@@ -43,7 +45,7 @@ public class SettingsManager {
             return;
         }
         try {
-            data = mapper.readValue(settingsFile, new TypeReference<>() {
+            data = AtomicJsonWriter.readWithFallback(mapper, settingsFile, new TypeReference<>() {
             });
             LOG.info("[SettingsManager] Loaded settings from " + settingsFile);
         } catch (IOException e) {
@@ -54,7 +56,7 @@ public class SettingsManager {
     public synchronized void save() {
         if (!initialized) initialize();
         try {
-            mapper.writerWithDefaultPrettyPrinter().writeValue(settingsFile, data);
+            AtomicJsonWriter.write(mapper, settingsFile, data);
             LOG.fine("[SettingsManager] Settings saved");
         } catch (IOException e) {
             LOG.warning("[SettingsManager] Failed to save settings: " + e.getMessage());
@@ -127,10 +129,19 @@ public class SettingsManager {
         save();
     }
 
+    public boolean hasDedicatedGpu() {
+        return GpuDetector.hasDedicatedGpu();
+    }
+
     public boolean isHardwareAccelerationEnabled() {
         if (!initialized) initialize();
         Object v = data.get("hardwareAcceleration");
-        if (v == null) return true;
+        if (v == null) {
+            boolean defaultValue = GpuDetector.hasDedicatedGpu();
+            data.put("hardwareAcceleration", defaultValue);
+            save();
+            return defaultValue;
+        }
         return Boolean.TRUE.equals(v);
     }
 

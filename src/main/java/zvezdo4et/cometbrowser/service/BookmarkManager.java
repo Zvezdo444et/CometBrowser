@@ -3,6 +3,7 @@ package zvezdo4et.cometbrowser.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import zvezdo4et.cometbrowser.model.Bookmark;
+import zvezdo4et.cometbrowser.util.AtomicJsonWriter;
 import zvezdo4et.cometbrowser.util.UserDataDirUtil;
 
 import java.io.File;
@@ -40,8 +41,9 @@ public class BookmarkManager {
     private void loadFromDisk() {
         if (!file.exists()) return;
         try {
-            List<Map<String, String>> raw = mapper.readValue(file, new TypeReference<>() {
-            });
+            List<Map<String, String>> raw = AtomicJsonWriter.readWithFallback(
+                    mapper, file, new TypeReference<>() {
+                    });
             for (Map<String, String> entry : raw) {
                 String id = entry.getOrDefault("id", UUID.randomUUID().toString());
                 String name = entry.getOrDefault("name", "");
@@ -65,7 +67,7 @@ public class BookmarkManager {
             raw.add(entry);
         }
         try {
-            mapper.writerWithDefaultPrettyPrinter().writeValue(file, raw);
+            AtomicJsonWriter.write(mapper, file, raw);
         } catch (IOException e) {
             LOG.warning("Failed to save bookmarks: " + e.getMessage());
         }

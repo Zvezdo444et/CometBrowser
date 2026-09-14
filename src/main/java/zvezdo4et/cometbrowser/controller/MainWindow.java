@@ -3,6 +3,7 @@ package zvezdo4et.cometbrowser.controller;
 import zvezdo4et.cometbrowser.model.BrowserProfile;
 import zvezdo4et.cometbrowser.model.TabSession;
 import zvezdo4et.cometbrowser.service.*;
+import zvezdo4et.cometbrowser.util.CometScrollBarUI;
 import zvezdo4et.cometbrowser.util.Theme;
 
 import javax.swing.Timer;
@@ -28,12 +29,14 @@ public class MainWindow extends JFrame {
 
     private JPanel titleBar;
     private JPanel profileBar;
+    private JScrollPane profileScroll;
     private JPanel profileCards;
     private CardLayout cardLayout;
     private JLabel statusLabel;
     private Timer statusClearTimer;
 
     private String selectedProfileId;
+    private String pendingStartupTarget;
 
     private Point dragOffset;
     private JButton maximizeBtn;
@@ -56,7 +59,12 @@ public class MainWindow extends JFrame {
     private DownloadsPanel downloadsPanel;
 
     public MainWindow() {
+        this(null);
+    }
+
+    public MainWindow(String startupTarget) {
         super("CometBrowser");
+        this.pendingStartupTarget = startupTarget;
         setUndecorated(true);
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
 
@@ -111,6 +119,26 @@ public class MainWindow extends JFrame {
         if (SettingsManager.getInstance().isWindowMaximized()) {
             SwingUtilities.invokeLater(this::maximizeToScreenBounds);
         }
+
+        if (pendingStartupTarget != null && !pendingStartupTarget.isBlank()) {
+            SwingUtilities.invokeLater(this::openPendingStartupTarget);
+        }
+    }
+
+    private void openPendingStartupTarget() {
+        String target = pendingStartupTarget;
+        pendingStartupTarget = null;
+        if (target == null || target.isBlank()) return;
+
+        TabStrip ts = profileTabs.get(selectedProfileId);
+        BrowserProfile profile = ProfileManager.getInstance().getProfile(selectedProfileId);
+        if (ts == null || profile == null) return;
+
+        String resolved = BrowserPanel.resolveUrl(target);
+        TabSession session = SessionPersistenceService.getInstance()
+                .createSession(profile.getId(), resolved, "Новая вкладка");
+        openTabForSession(ts, session, profile);
+        LOG.info("[MainWindow] Opened startup target: " + resolved);
     }
 
     private void installWindowResize() {
@@ -254,9 +282,21 @@ public class MainWindow extends JFrame {
         profileBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6));
         profileBar.setOpaque(false);
 
+        profileScroll = new JScrollPane(profileBar,
+                JScrollPane.VERTICAL_SCROLLBAR_NEVER,
+                JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        profileScroll.setOpaque(false);
+        profileScroll.getViewport().setOpaque(false);
+        profileScroll.setBorder(null);
+        CometScrollBarUI.apply(profileScroll.getHorizontalScrollBar(), 6);
+        profileScroll.addMouseWheelListener(e -> {
+            JScrollBar h = profileScroll.getHorizontalScrollBar();
+            h.setValue(h.getValue() + e.getWheelRotation() * 24);
+        });
+
         JPanel windowControls = buildWindowControls();
 
-        titleBar.add(profileBar, BorderLayout.CENTER);
+        titleBar.add(profileScroll, BorderLayout.CENTER);
         titleBar.add(windowControls, BorderLayout.EAST);
 
         titleBar.addMouseListener(new MouseAdapter() {
@@ -631,6 +671,11 @@ public class MainWindow extends JFrame {
             headerScroll.getViewport().setOpaque(false);
             headerScroll.setBorder(null);
             headerScroll.setPreferredSize(new Dimension(0, 42));
+            CometScrollBarUI.apply(headerScroll.getHorizontalScrollBar(), 6);
+            headerScroll.addMouseWheelListener(e -> {
+                JScrollBar h = headerScroll.getHorizontalScrollBar();
+                h.setValue(h.getValue() + e.getWheelRotation() * 24);
+            });
 
             contentHost.setOpaque(true);
             contentHost.setBackground(Theme.VOID);

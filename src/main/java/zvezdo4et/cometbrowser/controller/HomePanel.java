@@ -2,11 +2,11 @@ package zvezdo4et.cometbrowser.controller;
 
 import zvezdo4et.cometbrowser.model.Bookmark;
 import zvezdo4et.cometbrowser.service.BookmarkManager;
+import zvezdo4et.cometbrowser.util.CometScrollBarUI;
 import zvezdo4et.cometbrowser.util.Theme;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.plaf.basic.BasicScrollBarUI;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.Ellipse2D;
@@ -71,9 +71,7 @@ public class HomePanel extends JPanel {
         scroll.setMaximumSize(new Dimension(760, 300));
         scroll.setPreferredSize(new Dimension(760, 300));
         scroll.getVerticalScrollBar().setUnitIncrement(16);
-        scroll.getVerticalScrollBar().setUI(new CometScrollBarUI());
-        scroll.getVerticalScrollBar().setPreferredSize(new Dimension(8, 0));
-        scroll.getVerticalScrollBar().setOpaque(false);
+        CometScrollBarUI.apply(scroll.getVerticalScrollBar(), 8);
 
         scroll.setCursor(Cursor.getDefaultCursor());
         scroll.getViewport().setCursor(Cursor.getDefaultCursor());
@@ -734,49 +732,6 @@ public class HomePanel extends JPanel {
                 return "✎";
             default:
                 return "";
-        }
-    }
-
-    private static class CometScrollBarUI extends BasicScrollBarUI {
-        @Override
-        protected void configureScrollBarColors() {
-            this.thumbColor = Theme.BORDER;
-            this.trackColor = Theme.TRANSPARENT;
-        }
-
-        @Override
-        protected JButton createDecreaseButton(int orientation) {
-            return zeroButton();
-        }
-
-        @Override
-        protected JButton createIncreaseButton(int orientation) {
-            return zeroButton();
-        }
-
-        private JButton zeroButton() {
-            JButton b = new JButton();
-            b.setPreferredSize(new Dimension(0, 0));
-            b.setMinimumSize(new Dimension(0, 0));
-            b.setMaximumSize(new Dimension(0, 0));
-            return b;
-        }
-
-        @Override
-        protected void paintTrack(Graphics g, JComponent c, Rectangle trackBounds) {
-        }
-
-        @Override
-        protected void paintThumb(Graphics g, JComponent c, Rectangle thumbBounds) {
-            if (thumbBounds.isEmpty() || !c.isEnabled()) return;
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(isThumbRollover() ? Theme.TAIL : Theme.BORDER);
-            g2.fill(new RoundRectangle2D.Float(
-                    thumbBounds.x + 1, thumbBounds.y,
-                    thumbBounds.width - 2, thumbBounds.height,
-                    6, 6));
-            g2.dispose();
         }
     }
 

@@ -3,6 +3,7 @@ package zvezdo4et.cometbrowser.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import zvezdo4et.cometbrowser.model.BrowserProfile;
+import zvezdo4et.cometbrowser.util.AtomicJsonWriter;
 import zvezdo4et.cometbrowser.util.UserDataDirUtil;
 
 import java.io.File;
@@ -42,15 +43,24 @@ public class ProfileManager {
     private void loadFromDisk() {
         if (!configFile.exists()) return;
         try {
-            List<Map<String, String>> raw = mapper.readValue(configFile, new TypeReference<>() {
-            });
+            List<Map<String, String>> raw = AtomicJsonWriter.readWithFallback(
+                    mapper, configFile, new TypeReference<>() {
+                    });
             for (Map<String, String> entry : raw) {
+                String id = entry.get("id");
+                String dataDir = entry.get("dataDir");
+                if (id == null || id.isBlank() || dataDir == null || dataDir.isBlank()) {
+                    LOG.warning("Пропущена некорректная запись профиля: " + entry);
+                    continue;
+                }
                 BrowserProfile p = new BrowserProfile(
-                        entry.get("id"), entry.get("name"),
-                        entry.get("avatarColor"), entry.get("dataDir"));
+                        id, entry.getOrDefault("name", "Профиль"),
+                        entry.getOrDefault("avatarColor", COMET_COLORS[0]), dataDir);
                 new File(p.getDataDir()).mkdirs();
-                profiles.put(p.getId(), p);
-                profileOrder.add(p.getId());
+                if (!profiles.containsKey(p.getId())) {
+                    profiles.put(p.getId(), p);
+                    profileOrder.add(p.getId());
+                }
             }
         } catch (IOException e) {
             LOG.warning("Failed to load profiles: " + e.getMessage());
@@ -70,7 +80,7 @@ public class ProfileManager {
             raw.add(entry);
         }
         try {
-            mapper.writerWithDefaultPrettyPrinter().writeValue(configFile, raw);
+            AtomicJsonWriter.write(mapper, configFile, raw);
         } catch (IOException e) {
             LOG.warning("Failed to save profiles: " + e.getMessage());
         }
@@ -89,9 +99,10 @@ public class ProfileManager {
     }
 
     public void deleteProfile(String profileId) {
-        profiles.remove(profileId);
+        BrowserProfile removed = profiles.remove(profileId);
         profileOrder.remove(profileId);
         saveAll();
+        if (removed != null) deleteRecursively(new File(removed.getDataDir()));
     }
 
     public void renameProfile(String profileId, String newName) {
@@ -121,5 +132,37 @@ public class ProfileManager {
             if (profiles.containsKey(id)) profileOrder.add(id);
         }
         saveAll();
+    }
+
+    public synchronized void pruneOrphanedProfiles(Set<String> keepIds) {
+        if (profileOrder.size() <= 1) return;
+
+        List<String> toRemove = new ArrayList<>();
+        for (String id : profileOrder) {
+            if (!keepIds.contains(id)) toRemove.add(id);
+        }
+        if (toRemove.isEmpty()) return;
+        if (toRemove.size() >= profileOrder.size()) {
+            toRemove.remove(toRemove.size() - 1);
+        }
+
+        for (String id : toRemove) {
+            BrowserProfile p = profiles.remove(id);
+            profileOrder.remove(id);
+            if (p != null) {
+                deleteRecursively(new File(p.getDataDir()));
+                LOG.info("[ProfileManager] Удалён профиль-сирота: id=" + id + " name=" + p.getName());
+            }
+        }
+        saveAll();
+    }
+
+    private void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) deleteRecursively(child);
+        }
+        file.delete();
     }
 }

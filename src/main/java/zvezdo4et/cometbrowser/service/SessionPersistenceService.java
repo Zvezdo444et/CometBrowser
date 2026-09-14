@@ -3,6 +3,7 @@ package zvezdo4et.cometbrowser.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import zvezdo4et.cometbrowser.model.TabSession;
+import zvezdo4et.cometbrowser.util.AtomicJsonWriter;
 import zvezdo4et.cometbrowser.util.UserDataDirUtil;
 
 import java.io.File;
@@ -11,10 +12,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
 public class SessionPersistenceService {
 
+    private static final Logger LOG = Logger.getLogger(SessionPersistenceService.class.getName());
     private static SessionPersistenceService instance;
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -37,13 +40,20 @@ public class SessionPersistenceService {
     private void loadFromDisk() {
         if (!sessionFile.exists()) return;
         try {
-            List<Map<String, Object>> raw = mapper.readValue(sessionFile, new TypeReference<>() {
-            });
+            List<Map<String, Object>> raw = AtomicJsonWriter.readWithFallback(
+                    mapper, sessionFile, new TypeReference<>() {
+                    });
             for (Map<String, Object> entry : raw) {
+                String id = (String) entry.get("id");
+                String profileId = (String) entry.get("profileId");
+                if (id == null || profileId == null) {
+                    LOG.warning("Пропущена некорректная запись сессии: " + entry);
+                    continue;
+                }
                 int tabOrder = ((Number) entry.getOrDefault("tabOrder", 0)).intValue();
                 TabSession session = new TabSession(
-                        (String) entry.get("id"),
-                        (String) entry.get("profileId"),
+                        id,
+                        profileId,
                         (String) entry.get("url"),
                         (String) entry.get("title"),
                         (Boolean) entry.getOrDefault("active", true),
@@ -54,7 +64,7 @@ public class SessionPersistenceService {
                 sessions.put(session.getId(), session);
             }
         } catch (IOException e) {
-            e.printStackTrace();
+            LOG.warning("Failed to load sessions: " + e.getMessage());
         }
     }
 
@@ -73,9 +83,9 @@ public class SessionPersistenceService {
             raw.add(entry);
         }
         try {
-            mapper.writerWithDefaultPrettyPrinter().writeValue(sessionFile, raw);
+            AtomicJsonWriter.write(mapper, sessionFile, raw);
         } catch (IOException e) {
-            e.printStackTrace();
+            LOG.warning("Failed to save sessions: " + e.getMessage());
         }
     }
 
@@ -105,5 +115,9 @@ public class SessionPersistenceService {
                 .filter(s -> !s.isClosed())
                 .sorted(java.util.Comparator.comparingInt(TabSession::getTabOrder))
                 .collect(Collectors.toList());
+    }
+
+    public List<TabSession> getAllSessions() {
+        return new ArrayList<>(sessions.values());
     }
 }

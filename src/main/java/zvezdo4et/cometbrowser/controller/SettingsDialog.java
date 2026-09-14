@@ -1,5 +1,6 @@
 package zvezdo4et.cometbrowser.controller;
 
+import zvezdo4et.cometbrowser.native_.GpuDetector;
 import zvezdo4et.cometbrowser.service.SettingsManager;
 import zvezdo4et.cometbrowser.util.Theme;
 
@@ -93,18 +94,24 @@ public class SettingsDialog extends JDialog {
         content.add(gpuLabel);
         content.add(Box.createVerticalStrut(4));
 
+        boolean hasDedicatedGpu = GpuDetector.hasDedicatedGpu();
+
         JCheckBox gpuCheck = new JCheckBox("Использовать дискретную видеокарту (аппаратное ускорение)");
-        gpuCheck.setSelected(SettingsManager.getInstance().isHardwareAccelerationEnabled());
         gpuCheck.setOpaque(false);
-        gpuCheck.setForeground(Theme.STARDUST);
+        gpuCheck.setForeground(hasDedicatedGpu ? Theme.STARDUST : Theme.DIM);
         gpuCheck.setFont(Theme.FONT_REGULAR);
         gpuCheck.setFocusPainted(false);
         gpuCheck.setAlignmentX(LEFT_ALIGNMENT);
-        gpuCheck.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        gpuCheck.setEnabled(hasDedicatedGpu);
+        gpuCheck.setSelected(hasDedicatedGpu && SettingsManager.getInstance().isHardwareAccelerationEnabled());
+        gpuCheck.setCursor(Cursor.getPredefinedCursor(
+                hasDedicatedGpu ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
         content.add(gpuCheck);
         content.add(Box.createVerticalStrut(4));
 
-        JLabel gpuNote = new JLabel("Изменение применится после перезапуска браузера.");
+        JLabel gpuNote = new JLabel(hasDedicatedGpu
+                ? "Изменение применится после перезапуска браузера."
+                : "Дискретная видеокарта не найдена — используется встроенная графика.");
         gpuNote.setFont(Theme.FONT_SMALL);
         gpuNote.setForeground(Theme.DIM);
         gpuNote.setAlignmentX(LEFT_ALIGNMENT);
@@ -147,7 +154,9 @@ public class SettingsDialog extends JDialog {
         save.addActionListener(e -> {
             SettingsManager.getInstance().setDownloadsFolder(dlField.getText().trim());
             SettingsManager.getInstance().setSearchEngine((String) engineBox.getSelectedItem());
-            SettingsManager.getInstance().setHardwareAccelerationEnabled(gpuCheck.isSelected());
+            if (hasDedicatedGpu) {
+                SettingsManager.getInstance().setHardwareAccelerationEnabled(gpuCheck.isSelected());
+            }
             LOG.info("[SettingsDialog] Settings saved by user");
             dispose();
         });
