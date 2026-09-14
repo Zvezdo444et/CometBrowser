@@ -149,9 +149,4 @@ public class SettingsManager {
         data.put("hardwareAcceleration", enabled);
         save();
     }
-
-    public void set(String key, Object value) {
-        data.put(key, value);
-        save();
-    }
 }

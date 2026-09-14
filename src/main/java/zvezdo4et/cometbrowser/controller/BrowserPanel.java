@@ -191,10 +191,6 @@ public class BrowserPanel extends JPanel {
 
             @Override
             public void focusLost(FocusEvent e) {
-                Component opposite = e.getOppositeComponent();
-                if (opposite == null || opposite instanceof Canvas) {
-                    if (webView != null) webView.restoreNativeFocus();
-                }
                 addressBar.setSelectionStart(0);
                 addressBar.setSelectionEnd(0);
                 addressBar.repaint();
@@ -211,9 +207,9 @@ public class BrowserPanel extends JPanel {
         JLayeredPane addressLayer = new JLayeredPane();
         addressLayer.setOpaque(false);
         addressLayer.setPreferredSize(new Dimension(0, 34));
-        addressLayer.addComponentListener(new java.awt.event.ComponentAdapter() {
+        addressLayer.addComponentListener(new ComponentAdapter() {
             @Override
-            public void componentResized(java.awt.event.ComponentEvent e) {
+            public void componentResized(ComponentEvent e) {
                 int w = addressLayer.getWidth();
                 int h = addressLayer.getHeight();
                 addressBar.setBounds(0, 0, w, h);
@@ -383,7 +379,10 @@ public class BrowserPanel extends JPanel {
         if (onTitleChange != null) onTitleChange.accept(title);
         SessionPersistenceService.getInstance().updateSession(session);
 
-        if (webView != null) webView.setVisible(false);
+        if (webView != null) {
+            webView.hideNativeViewSync();
+            webView.setVisible(false);
+        }
 
         contentArea.removeAll();
         if (homePanel == null) {
@@ -418,6 +417,7 @@ public class BrowserPanel extends JPanel {
             contentArea.repaint();
         }
         webView.setVisible(true);
+        webView.showNativeViewSync();
         webView.forceResize();
     }
 
@@ -548,6 +548,17 @@ public class BrowserPanel extends JPanel {
 
     public boolean isBackgrounded() {
         return backgrounded;
+    }
+
+    public void suspendWebViewForResize() {
+        if (webView != null) webView.hideNativeViewSync();
+    }
+
+    public void resumeWebViewAfterResize() {
+        if (webView != null && isWebViewDisplayed() && webView.isVisible()) {
+            webView.showNativeViewSync();
+            webView.forceResize();
+        }
     }
 
     private void updateNavButtons() {

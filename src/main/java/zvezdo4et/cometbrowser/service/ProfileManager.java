@@ -16,6 +16,8 @@ public class ProfileManager {
     private static final Logger LOG = Logger.getLogger(ProfileManager.class.getName());
     private static ProfileManager instance;
 
+    private static final int[] CLEANUP_RETRY_DELAYS_MS = {500, 1000, 2000, 3000, 5000, 8000, 13000};
+
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<String, BrowserProfile> profiles = new LinkedHashMap<>();
     private final List<String> profileOrder = new ArrayList<>();
@@ -102,7 +104,9 @@ public class ProfileManager {
         BrowserProfile removed = profiles.remove(profileId);
         profileOrder.remove(profileId);
         saveAll();
-        if (removed != null) deleteRecursively(new File(removed.getDataDir()));
+        if (removed != null) {
+            scheduleDirectoryCleanup(new File(removed.getDataDir()));
+        }
     }
 
     public void renameProfile(String profileId, String newName) {
@@ -150,19 +154,50 @@ public class ProfileManager {
             BrowserProfile p = profiles.remove(id);
             profileOrder.remove(id);
             if (p != null) {
-                deleteRecursively(new File(p.getDataDir()));
+                scheduleDirectoryCleanup(new File(p.getDataDir()));
                 LOG.info("[ProfileManager] Удалён профиль-сирота: id=" + id + " name=" + p.getName());
             }
         }
         saveAll();
     }
 
-    private void deleteRecursively(File file) {
-        if (file == null || !file.exists()) return;
+    private void scheduleDirectoryCleanup(File dir) {
+        if (dir == null) return;
+        Thread cleanupThread = new Thread(() -> {
+            if (deleteRecursively(dir)) {
+                LOG.info("[ProfileManager] Папка профиля удалена с диска: " + dir);
+                return;
+            }
+            for (int delayMs : CLEANUP_RETRY_DELAYS_MS) {
+                try {
+                    Thread.sleep(delayMs);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (deleteRecursively(dir)) {
+                    LOG.info("[ProfileManager] Папка профиля удалена с диска после повтора: " + dir);
+                    return;
+                }
+            }
+            LOG.warning("[ProfileManager] Не удалось полностью удалить папку профиля с диска: " + dir);
+        }, "ProfileDirCleanup");
+        cleanupThread.setDaemon(true);
+        cleanupThread.start();
+    }
+
+    private boolean deleteRecursively(File file) {
+        if (file == null || !file.exists()) return true;
+        boolean allDeleted = true;
         File[] children = file.listFiles();
         if (children != null) {
-            for (File child : children) deleteRecursively(child);
+            for (File child : children) {
+                if (!deleteRecursively(child)) allDeleted = false;
+            }
         }
-        file.delete();
+        if (!file.delete() && file.exists()) {
+            allDeleted = false;
+        }
+        return allDeleted;
     }
 }

@@ -15,15 +15,6 @@ static void DbgLog(const char *fmt, ...) {
     va_end(args);
 
     OutputDebugStringA(buf);
-
-    char path[MAX_PATH];
-    GetTempPathA(MAX_PATH, path);
-    strcat(path, "comet_webview2_debug.log");
-    FILE *f = fopen(path, "a");
-    if (f) {
-        fputs(buf, f);
-        fclose(f);
-    }
 }
 
 static wchar_t* DupWide(const wchar_t *s) {
@@ -885,14 +876,6 @@ __declspec(dllexport) void CometWV2_Stop(WebView2Handle *wv) {
 __declspec(dllexport) BOOL CometWV2_IsReady(WebView2Handle *wv) {
     if (!wv) return FALSE;
     return wv->ready;
-}
-
-__declspec(dllexport) void CometWV2_ExecuteScript(
-        WebView2Handle *wv,
-        const wchar_t *script,
-        void (*callback)(const wchar_t* result, void* userData),
-        void *userData) {
-    (void)wv; (void)script; (void)callback; (void)userData;
 }
 
 __declspec(dllexport) void CometWV2_Destroy(WebView2Handle *wv) {

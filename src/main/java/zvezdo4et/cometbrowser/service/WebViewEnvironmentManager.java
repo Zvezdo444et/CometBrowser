@@ -27,6 +27,8 @@ public class WebViewEnvironmentManager {
     private final Set<String> creating = ConcurrentHashMap.newKeySet();
     private final Map<String, CometWebView2Library.EnvironmentReadyCallback> callbackRefs = new ConcurrentHashMap<>();
 
+    private volatile boolean shuttingDown = false;
+
     private WebViewEnvironmentManager() {
     }
 
@@ -58,6 +60,18 @@ public class WebViewEnvironmentManager {
                 SwingUtilities.invokeLater(() -> {
                     creating.remove(profileId);
                     callbackRefs.remove(profileId);
+
+                    if (shuttingDown) {
+                        if (success && wrapperPtr != null) {
+                            WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_DestroyEnvironment(wrapperPtr));
+                        }
+                        List<Consumer<Pointer>> abandoned = waiters.remove(profileId);
+                        if (abandoned != null) {
+                            for (Consumer<Pointer> w : abandoned) w.accept(null);
+                        }
+                        return;
+                    }
+
                     if (success && wrapperPtr != null) {
                         environments.put(profileId, wrapperPtr);
                         LOG.info("[WebViewEnvironmentManager] Environment ready for profile=" + profileId);
@@ -92,6 +106,7 @@ public class WebViewEnvironmentManager {
     }
 
     public void destroyAll() {
+        shuttingDown = true;
         for (Map.Entry<String, Pointer> entry : environments.entrySet()) {
             Pointer env = entry.getValue();
             if (env == null) continue;
