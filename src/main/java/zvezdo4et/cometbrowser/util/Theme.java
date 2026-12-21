@@ -8,20 +8,79 @@ public final class Theme {
 
     private static final Logger LOG = Logger.getLogger(Theme.class.getName());
 
-    public static final Color VOID = new Color(0x08, 0x0B, 0x14);
-    public static final Color NEBULA = new Color(0x0E, 0x14, 0x22);
-    public static final Color CRATER = new Color(0x14, 0x1B, 0x2D);
-    public static final Color BORDER = new Color(0x1C, 0x24, 0x40);
-    public static final Color COMET = new Color(0x6C, 0x63, 0xFF);
-    public static final Color TAIL = new Color(0xA7, 0x8B, 0xFA);
-    public static final Color STARDUST = new Color(0xC4, 0xC9, 0xDC);
-    public static final Color DIM = new Color(0x5A, 0x60, 0x78);
-    public static final Color ALERT = new Color(0xE5, 0x25, 0x25);
-    public static final Color ALERT_BG = new Color(0x3D, 0x15, 0x22);
-    public static final Color ACTIVE_BG = new Color(0x1C, 0x16, 0x50);
-    public static final Color PROGRESS = new Color(0x6C, 0x63, 0xFF);
+    public enum Palette {
+        MIDNIGHT("Полночь", 0x0B1020, 0x121B30, 0x1C2944, 0x304160, 0x84B9FF, 0xAB9BFF,
+                0xEDF3FF, 0xA4B5D1, 0xFF8997, 0x422131, 0x203C67, 0x223E73),
+        SUNSET("Закат", 0x1D1420, 0x2C202E, 0x412D3C, 0x624051, 0xFFB27A, 0xFF8C99,
+                0xFFF2E9, 0xD7B5C4, 0xFF929F, 0x512433, 0x603542, 0x763A4B);
+
+        public final String label;
+        public final Color VOID, NEBULA, CRATER, BORDER, COMET, TAIL, STARDUST, DIM,
+                ALERT, ALERT_BG, ACTIVE_BG, GLOW;
+
+        Palette(String label, int base, int surface, int field, int border, int accent, int tail,
+                int text, int muted, int alert, int danger, int active, int glow) {
+            this.label = label;
+            VOID = new Color(base);
+            NEBULA = new Color(surface);
+            CRATER = new Color(field);
+            BORDER = new Color(border);
+            COMET = new Color(accent);
+            TAIL = new Color(tail);
+            STARDUST = new Color(text);
+            DIM = new Color(muted);
+            ALERT = new Color(alert);
+            ALERT_BG = new Color(danger);
+            ACTIVE_BG = new Color(active);
+            GLOW = new Color(glow);
+        }
+
+        public static Palette fromId(String id) {
+            return SUNSET.name().equals(id) ? SUNSET : MIDNIGHT;
+        }
+    }
+
+    private static Palette current = Palette.MIDNIGHT;
     public static final Color TRANSPARENT = new Color(0, 0, 0, 0);
-    public static final Color DELETE_HOVER = new Color(0xF4, 0x72, 0xB6);
+
+    public static Palette colors() { return current; }
+
+    /** Change chrome in place on the EDT. Never recreate WebView2 or the tab models. */
+    public static void apply(Palette next) {
+        if (next == current) return;
+        Palette old = current;
+        current = next;
+        // Match only the actual palette instances. Profile and bookmark colours are independent.
+        var replacements = new java.util.IdentityHashMap<Color, Color>();
+        replacements.put(old.VOID, next.VOID);
+        replacements.put(old.NEBULA, next.NEBULA);
+        replacements.put(old.CRATER, next.CRATER);
+        replacements.put(old.BORDER, next.BORDER);
+        replacements.put(old.COMET, next.COMET);
+        replacements.put(old.TAIL, next.TAIL);
+        replacements.put(old.STARDUST, next.STARDUST);
+        replacements.put(old.DIM, next.DIM);
+        replacements.put(old.ALERT, next.ALERT);
+        replacements.put(old.ALERT_BG, next.ALERT_BG);
+        replacements.put(old.ACTIVE_BG, next.ACTIVE_BG);
+        replacements.put(old.GLOW, next.GLOW);
+        for (Window w : Window.getWindows()) {
+            if (!w.isDisplayable()) continue;
+            recolor(w, replacements);
+            w.repaint();
+        }
+    }
+
+    private static void recolor(Component c, java.util.Map<Color, Color> colors) {
+        if (c.isForegroundSet() && colors.containsKey(c.getForeground()))
+            c.setForeground(colors.get(c.getForeground()));
+        if (c.isBackgroundSet() && colors.containsKey(c.getBackground()))
+            c.setBackground(colors.get(c.getBackground()));
+        if (c instanceof javax.swing.text.JTextComponent field && colors.containsKey(field.getCaretColor()))
+            field.setCaretColor(colors.get(field.getCaretColor()));
+        if (c instanceof Container parent)
+            for (Component child : parent.getComponents()) recolor(child, colors);
+    }
 
     public static Font FONT_REGULAR;
     public static Font FONT_BOLD;
@@ -40,6 +99,16 @@ public final class Theme {
         Font icon = resolveIconFont();
         FONT_ICON = icon.deriveFont(Font.PLAIN, 14f);
         FONT_ICON_SMALL = icon.deriveFont(Font.PLAIN, 11f);
+
+        // Keep standard Swing surfaces consistent with the custom browser controls.
+        for (String key : new String[]{"Label", "Button", "ToggleButton", "OptionPane", "TextField",
+                "TextArea", "Menu", "MenuItem", "ComboBox", "CheckBox", "List", "FileChooser",
+                "TabbedPane", "Table", "Tree", "PopupMenu", "ToolTip"}) {
+            javax.swing.UIManager.put(key + ".font", new javax.swing.plaf.FontUIResource(FONT_REGULAR));
+        }
+        javax.swing.UIManager.put("ToolTip.font", new javax.swing.plaf.FontUIResource(FONT_SMALL));
+        javax.swing.UIManager.put("OptionPane.messageFont", FONT_REGULAR);
+        javax.swing.UIManager.put("OptionPane.buttonFont", FONT_REGULAR);
     }
 
     private static Font loadTekturFont() {

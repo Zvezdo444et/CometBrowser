@@ -5,16 +5,44 @@ import java.awt.*;
 
 public class SparkleGlassPane extends JPanel {
     private Rectangle targetBounds;
+    private Rectangle lastDirty;
     private int frame = 0;
+
+    // Заранее посчитанные параметры звёзд — раньше new Random(...) создавался 6 раз КАЖДЫЙ кадр
+    private static final double[] BASE_ANGLE = new double[6];
+    private static final double[] SPEED = new double[6];
+    static {
+        for (int i = 0; i < 6; i++) {
+            java.util.Random r = new java.util.Random(i * 7919L);
+            BASE_ANGLE[i] = r.nextDouble() * Math.PI * 2;
+            SPEED[i] = 0.05 + r.nextDouble() * 0.05;
+        }
+    }
 
     public SparkleGlassPane() {
         setLayout(null);
+        setOpaque(false);
+    }
+
+    /** Пропускаем мышь сквозь стекло — иначе оно воруёт клики у окна. */
+    @Override
+    public boolean contains(int x, int y) {
+        return false;
     }
 
     public void setSparkleData(Rectangle bounds, int frame) {
+        Rectangle old = lastDirty;
         this.targetBounds = bounds;
         this.frame = frame;
-        repaint();
+        if (bounds == null) {
+            if (old != null) repaint(old);
+            lastDirty = null;
+            return;
+        }
+        Rectangle dirty = new Rectangle(bounds.x - 20, bounds.y - 20, bounds.width + 40, bounds.height + 40);
+        if (old != null) dirty = dirty.union(old);
+        lastDirty = new Rectangle(bounds.x - 20, bounds.y - 20, bounds.width + 40, bounds.height + 40);
+        repaint(dirty);                          // перерисовываем ТОЛЬКО область вокруг вкладки
     }
 
     @Override
@@ -27,10 +55,7 @@ public class SparkleGlassPane extends JPanel {
                 w = targetBounds.width, h = targetBounds.height;
 
         for (int i = 0; i < 6; i++) {
-            java.util.Random r = new java.util.Random(i * 7919L);
-            double baseAngle = r.nextDouble() * Math.PI * 2;
-            double speed = 0.05 + r.nextDouble() * 0.05;
-            double angle = baseAngle + frame * speed;
+            double angle = BASE_ANGLE[i] + frame * SPEED[i];
             double cx = x + w / 2.0 + Math.cos(angle) * (w / 2.0 + 10);
             double cy = y + h / 2.0 + Math.sin(angle) * (h / 2.0 + 10);
 
@@ -39,7 +64,7 @@ public class SparkleGlassPane extends JPanel {
             int alpha = 90 + (int) (pulse * 165);
 
             g2.setColor(new Color(
-                    Theme.TAIL.getRed(), Theme.TAIL.getGreen(), Theme.TAIL.getBlue(),
+                    Theme.colors().TAIL.getRed(), Theme.colors().TAIL.getGreen(), Theme.colors().TAIL.getBlue(),
                     Math.min(255, Math.max(0, alpha))));
             drawStar(g2, cx, cy, outerRadius, angle);
         }

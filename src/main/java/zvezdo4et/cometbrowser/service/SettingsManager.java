@@ -105,6 +105,17 @@ public class SettingsManager {
         return (String) data.get("lastSessionId");
     }
 
+    public String getThemeId() {
+        if (!initialized) initialize();
+        return data.get("theme") instanceof String id ? id : "MIDNIGHT";
+    }
+
+    public void setThemeId(String id) {
+        if (!initialized) initialize();
+        data.put("theme", id);
+        save();
+    }
+
     public String getDownloadsFolder() {
         if (!initialized) initialize();
         String val = (String) data.get("downloadsFolder");

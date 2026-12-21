@@ -1,0 +1,41 @@
+[app]
+name = "CometBrowser"
+version = "1.8.0.0"
+company = "Zvezdo4et"
+icon = "src/main/resources/icons/Comet.ico"
+out_file = "target/CometBrowser.exe"
+console = false
+single_instance = true
+launch_mode = "process"
+working_dir = "app_dir"
+
+[payload]
+mode = "resource"
+main_jar = "target/CometBrowser-1.8.jar"
+classpath = []
+
+[jre]
+strategy = "system-only"
+min_version = "23.0.0"
+
+[jvm]
+args = []
+args_override_file = "app.ini"
+
+[jvm.env]
+
+[manifest]
+uac = "asInvoker"
+dpi_aware = "per-monitor-v2"
+
+[splash]
+enabled = false
+timeout_ms = 3000
+fade = true
+
+[update]
+mode = "notify"
+
+[protection]
+encrypt_jar = false
+key_derivation = "embedded"

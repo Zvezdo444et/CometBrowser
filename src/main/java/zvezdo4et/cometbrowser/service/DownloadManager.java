@@ -36,6 +36,10 @@ public class DownloadManager {
         public volatile boolean failed;
         public volatile String error;
         public volatile String destPath;
+        public volatile double speedBps;          // сглаженная скорость, байт/с
+        volatile long lastNotifyAt;
+        volatile long lastSampleAt;
+        volatile long lastSampleBytes;
 
         DownloadEntry(String url, String filename) {
             this.url = url;
@@ -46,6 +50,13 @@ public class DownloadManager {
         public int getPercent() {
             if (totalBytes <= 0) return -1;
             return (int) Math.min(100, (bytesReceived * 100) / totalBytes);
+        }
+
+        public String eta() {
+            if (done || failed || totalBytes <= 0 || speedBps < 1) return "";
+            long sec = (long) ((totalBytes - bytesReceived) / speedBps);
+            if (sec < 0) sec = 0;
+            return sec >= 60 ? (sec / 60) + " мин " + (sec % 60) + " с" : sec + " с";
         }
     }
 
@@ -107,9 +118,38 @@ public class DownloadManager {
     public void updateProgress(String filePath, long bytesReceived, long totalBytes) {
         DownloadEntry e = findByPath(filePath);
         if (e == null) return;
+        long now = System.currentTimeMillis();
         e.bytesReceived = bytesReceived;
         if (totalBytes > 0) e.totalBytes = totalBytes;
+
+        if (e.lastSampleAt == 0) { e.lastSampleAt = now; e.lastSampleBytes = bytesReceived; }
+        long dt = now - e.lastSampleAt;
+        if (dt >= 500) {                                           // скорость считаем раз в 0.5 с
+            double inst = (bytesReceived - e.lastSampleBytes) * 1000.0 / dt;
+            if (inst < 0) inst = 0;
+            e.speedBps = e.speedBps == 0 ? inst : e.speedBps * 0.7 + inst * 0.3;   // сглаживание
+            e.lastSampleAt = now;
+            e.lastSampleBytes = bytesReceived;
+        }
+        if (now - e.lastNotifyAt < 150) return;                    // не чаще ~6 раз в секунду
+        e.lastNotifyAt = now;
         notifyListeners();
+    }
+
+    /** -2 нет активных, -1 размер неизвестен, 0..100 общий процент. */
+    public int getActiveProgress() {
+        long got = 0, total = 0; boolean any = false, unknown = false;
+        synchronized (downloads) {
+            for (DownloadEntry e : downloads) {
+                if (e.done || e.failed) continue;
+                any = true;
+                if (e.totalBytes <= 0) unknown = true;
+                else { got += e.bytesReceived; total += e.totalBytes; }
+            }
+        }
+        if (!any) return -2;
+        if (unknown || total <= 0) return -1;
+        return (int) Math.min(100, got * 100 / total);
     }
 
     public void updateState(String filePath, int state) {
@@ -146,6 +186,33 @@ public class DownloadManager {
                     new File(SettingsManager.getInstance().getDownloadsFolder()));
         } catch (Exception e) {
             LOG.warning("[DownloadManager] Cannot open downloads folder: " + e.getMessage());
+        }
+    }
+
+    /** Reveal this download, even if the default download folder has since changed. */
+    public boolean revealFile(DownloadEntry entry) {
+        if (!entry.done || entry.failed || entry.destPath == null || entry.destPath.isBlank()) return false;
+        try {
+            File file = new File(entry.destPath).getAbsoluteFile();
+            File parent = file.getParentFile();
+            if (parent == null || !parent.isDirectory()) return false;
+            Desktop desktop = Desktop.getDesktop();
+            if (file.isFile()) {
+                if (desktop.isSupported(Desktop.Action.BROWSE_FILE_DIR)) {
+                    desktop.browseFileDirectory(file);
+                    return true;
+                }
+                if (System.getProperty("os.name").startsWith("Windows")) {
+                    File explorer = new File(System.getenv("SystemRoot"), "explorer.exe");
+                    new ProcessBuilder(explorer.getPath(), "/select,", file.getPath()).start();
+                    return true;
+                }
+            }
+            desktop.open(parent);
+            return true;
+        } catch (Exception ex) {
+            LOG.warning("[DownloadManager] Cannot reveal download: " + ex.getMessage());
+            return false;
         }
     }
 

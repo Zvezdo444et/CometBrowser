@@ -6,6 +6,7 @@ import zvezdo4et.cometbrowser.service.ProfileManager;
 import zvezdo4et.cometbrowser.service.SessionPersistenceService;
 import zvezdo4et.cometbrowser.service.SettingsManager;
 import zvezdo4et.cometbrowser.util.CometScrollBarUI;
+import zvezdo4et.cometbrowser.util.Icons;
 import zvezdo4et.cometbrowser.util.SparkleGlassPane;
 import zvezdo4et.cometbrowser.util.Theme;
 
@@ -22,7 +23,6 @@ import java.util.logging.Logger;
 public class TabStripController {
 
     private static final Logger LOG = Logger.getLogger(TabStripController.class.getName());
-    private static final String ICON_CLOSE_TAB = "\u2715";
     private static final int MAX_TAB_TEXT_WIDTH = 200;
     private static final int TAB_GAP = 4;
 
@@ -30,7 +30,7 @@ public class TabStripController {
     private final JPanel profileCards = new JPanel(cardLayout) {
         @Override
         protected void paintComponent(Graphics g) {
-            g.setColor(Theme.VOID);
+            g.setColor(Theme.colors().VOID);
             g.fillRect(0, 0, getWidth(), getHeight());
             super.paintComponent(g);
         }
@@ -48,7 +48,7 @@ public class TabStripController {
         this.sparkleGlassPane = sparkleGlassPane;
         this.onActiveChanged = onActiveChanged;
         profileCards.setOpaque(true);
-        profileCards.setBackground(Theme.VOID);
+        profileCards.setBackground(Theme.colors().VOID);
     }
 
     public JComponent getView() {
@@ -120,9 +120,14 @@ public class TabStripController {
             BrowserPanel bp = entry.getValue();
             if (profileId.equals(bp.getSession().getProfileId())) {
                 bp.dispose();
-                SessionPersistenceService.getInstance().closeSession(bp.getSession().getId());
+                if (bp == foregroundPanel) foregroundPanel = null;
                 it.remove();
             }
+        }
+        // Include saved tabs of orbits that have not been opened since startup.
+        SessionPersistenceService sessions = SessionPersistenceService.getInstance();
+        for (TabSession tab : sessions.getActiveSessions()) {
+            if (profileId.equals(tab.getProfileId())) sessions.closeSession(tab.getId());
         }
         TabStrip ts = profileTabs.remove(profileId);
         if (ts != null) profileCards.remove(ts.root);
@@ -134,10 +139,6 @@ public class TabStripController {
 
     public void disposeAll() {
         for (BrowserPanel p : tabPanels.values()) p.dispose();
-    }
-
-    public void suspendForegroundForResize() {
-        if (foregroundPanel != null) foregroundPanel.suspendWebViewForResize();
     }
 
     public void resumeForegroundAfterResize() {
@@ -163,30 +164,13 @@ public class TabStripController {
         ts.select(sessionId);
         BrowserPanel bp = tabPanels.get(sessionId);
         setForegroundPanel(bp);
-        if (bp != null) {
-            bp.forceRefreshWebView();
-            int[] delays = {120, 300, 700};
-            for (int delay : delays) {
-                Timer kick = new Timer(delay, ev -> bp.forceRefreshWebView());
-                kick.setRepeats(false);
-                kick.start();
-            }
-        }
+        if (bp != null) bp.forceRefreshWebView();       // один раз; debounce внутри склеит повторы
     }
 
     private void refreshProfilePanels(TabStrip ts) {
         if (ts == null) return;
-        int[] delays = {50, 150, 350, 700, 1200, 2000};
-        for (int delay : delays) {
-            Timer t = new Timer(delay, ev -> {
-                for (String sessionId : ts.headers.keySet()) {
-                    BrowserPanel p = tabPanels.get(sessionId);
-                    if (p != null) p.forceRefreshWebView();
-                }
-            });
-            t.setRepeats(false);
-            t.start();
-        }
+        BrowserPanel fg = ts.selectedSessionId != null ? tabPanels.get(ts.selectedSessionId) : null;
+        if (fg != null) fg.forceRefreshWebView();       // только активная вкладка, не все
     }
 
     private void openNewTab(String profileId, TabStrip ts) {
@@ -276,7 +260,7 @@ public class TabStripController {
         try {
             dotColor = Color.decode(profile.getAvatarColor());
         } catch (Exception ex) {
-            dotColor = Theme.COMET;
+            dotColor = Theme.colors().COMET;
         }
 
         TabHeaderPanel header = new TabHeaderPanel() {
@@ -293,7 +277,7 @@ public class TabStripController {
 
         JLabel titleLbl = new JLabel();
         titleLbl.setFont(Theme.FONT_SMALL);
-        titleLbl.setForeground(Theme.STARDUST);
+        titleLbl.setForeground(Theme.colors().STARDUST);
         header.titleLabel = titleLbl;
 
         int reservedWidth = dot.getPreferredSize().width + 16 + 8;
@@ -301,21 +285,23 @@ public class TabStripController {
         titleLbl.setText(elideText(titleLbl, session.getTitle(), availableWidth));
         titleLbl.setToolTipText(session.getTitle());
 
-        JButton closeBtn = new JButton(ICON_CLOSE_TAB) {
+        JButton closeBtn = new JButton() {
             @Override
             protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getModel().isRollover() ? Theme.DELETE_HOVER : Theme.DIM);
-                g2.setFont(Theme.FONT_ICON_SMALL);
-                FontMetrics fm = g2.getFontMetrics();
-                g2.drawString(getText(),
-                        (getWidth() - fm.stringWidth(getText())) / 2,
-                        (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
-                g2.dispose();
+                if (getModel().isRollover()) {                         // круглая подложка при наведении — как в Chrome
+                    Graphics2D g2 = (Graphics2D) g.create();
+                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                    g2.setColor(Theme.colors().BORDER);
+                    g2.fillOval(0, 0, getWidth(), getHeight());
+                    g2.dispose();
+                }
+                Icons.cross(g, getWidth(), getHeight(), 7f, 1.4f,
+                        getModel().isRollover() ? Theme.colors().ALERT : Theme.colors().DIM);
             }
         };
-        closeBtn.setPreferredSize(new Dimension(16, 16));
+        closeBtn.setPreferredSize(new Dimension(18, 18));
+        closeBtn.setMinimumSize(new Dimension(18, 18));
+        closeBtn.setMaximumSize(new Dimension(18, 18));
         closeBtn.setBorderPainted(false);
         closeBtn.setContentAreaFilled(false);
         closeBtn.setFocusPainted(false);
@@ -323,13 +309,21 @@ public class TabStripController {
         closeBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         closeBtn.addActionListener(e -> closeTabAt(ts, session.getId()));
 
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JPanel left = new JPanel();
         left.setOpaque(false);
+        left.setLayout(new BoxLayout(left, BoxLayout.X_AXIS));
+        dot.setAlignmentY(Component.CENTER_ALIGNMENT);
+        titleLbl.setAlignmentY(Component.CENTER_ALIGNMENT);
         left.add(dot);
+        left.add(Box.createHorizontalStrut(6));
         left.add(titleLbl);
 
         header.add(left, BorderLayout.CENTER);
-        header.add(closeBtn, BorderLayout.EAST);
+        // ВАЖНО: не кладём кнопку в BorderLayout.EAST напрямую — он растянет её на всю высоту вкладки.
+        JPanel closeHolder = new JPanel(new GridBagLayout());          // GridBag центрирует и не растягивает
+        closeHolder.setOpaque(false);
+        closeHolder.add(closeBtn);
+        header.add(closeHolder, BorderLayout.EAST);
 
         MouseAdapter dragSelect = new MouseAdapter() {
             private Point pressPoint;
@@ -435,7 +429,9 @@ public class TabStripController {
                 } else {
                     Point pInHeader = SwingUtilities.convertPoint((Component) e.getSource(), e.getPoint(), header);
                     Component deepest = SwingUtilities.getDeepestComponentAt(header, pInHeader.x, pInHeader.y);
-                    if (deepest != closeBtn && SwingUtilities.isLeftMouseButton(e)) {
+                    boolean onClose = deepest == closeBtn || deepest == closeHolder
+                            || (deepest != null && SwingUtilities.isDescendingFrom(deepest, closeHolder));
+                    if (!onClose && SwingUtilities.isLeftMouseButton(e)) {
                         selectTab(ts, session.getId());
                         onActiveChanged.accept(profileIdOf(ts), session.getId());
                     }
@@ -468,7 +464,7 @@ public class TabStripController {
             }
         };
 
-        attachHeaderListenerRecursively(header, dragSelect, closeBtn);
+        attachHeaderListenerRecursively(header, dragSelect, closeHolder);
         attachSparkle(header);
         return header;
     }
@@ -600,12 +596,12 @@ public class TabStripController {
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            Color bg = selected ? Theme.NEBULA : hovered ? Theme.CRATER : Theme.VOID;
+            Color bg = selected ? Theme.colors().CRATER : hovered ? Theme.colors().CRATER : Theme.colors().VOID;
             g2.setColor(bg);
             g2.fill(new java.awt.geom.RoundRectangle2D.Float(1, 2, getWidth() - 2, getHeight() - 4, 6, 6));
             if (selected) {
-                g2.setColor(Theme.BORDER);
-                g2.draw(new java.awt.geom.RoundRectangle2D.Float(1, 2, getWidth() - 3, getHeight() - 5, 6, 6));
+                g2.setColor(Theme.colors().COMET);
+                g2.fillRoundRect(12, getHeight() - 4, getWidth() - 24, 2, 2, 2);
             }
             g2.dispose();
             super.paintComponent(g);
@@ -649,24 +645,15 @@ public class TabStripController {
             });
 
             contentHost.setOpaque(true);
-            contentHost.setBackground(Theme.VOID);
+            contentHost.setBackground(Theme.colors().VOID);
 
             JLabel plusLbl = new JLabel("+") {
                 @Override
                 protected void paintComponent(Graphics g) {
-                    Graphics2D g2 = (Graphics2D) g.create();
-                    g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                    g2.setColor(getForeground());
-                    g2.setFont(getFont());
-                    FontMetrics fm = g2.getFontMetrics();
-                    int tx = (getWidth() - fm.stringWidth(getText())) / 2;
-                    int ty = (getHeight() + fm.getAscent() - fm.getDescent()) / 2 - 2;
-                    g2.drawString(getText(), tx, ty);
-                    g2.dispose();
+                    Icons.plus(g, getWidth(), getHeight(), 10f, 1.5f, getForeground());
                 }
             };
-            plusLbl.setFont(Theme.FONT_ICON.deriveFont(Font.BOLD, 14f));
-            plusLbl.setForeground(Theme.DIM);
+            plusLbl.setForeground(Theme.colors().DIM);
             plusLbl.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             plusLbl.setPreferredSize(new Dimension(33, 34));
             plusLbl.addMouseListener(new MouseAdapter() {
@@ -677,12 +664,12 @@ public class TabStripController {
 
                 @Override
                 public void mouseEntered(MouseEvent e) {
-                    plusLbl.setForeground(Theme.STARDUST);
+                    plusLbl.setForeground(Theme.colors().STARDUST);
                 }
 
                 @Override
                 public void mouseExited(MouseEvent e) {
-                    plusLbl.setForeground(Theme.DIM);
+                    plusLbl.setForeground(Theme.colors().DIM);
                 }
             });
             headerRow.add(plusLbl);

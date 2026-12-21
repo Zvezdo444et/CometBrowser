@@ -1,15 +1,19 @@
 package zvezdo4et.cometbrowser.controller;
 
 import zvezdo4et.cometbrowser.model.BrowserProfile;
+import zvezdo4et.cometbrowser.native_.NativeResizeHook;
 import zvezdo4et.cometbrowser.native_.WebView2Thread;
 import zvezdo4et.cometbrowser.service.*;
 import zvezdo4et.cometbrowser.util.SparkleGlassPane;
 import zvezdo4et.cometbrowser.util.Theme;
+import zvezdo4et.cometbrowser.util.UiDialogs;
+import zvezdo4et.cometbrowser.util.CometIcon;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.event.*;
+import java.io.File;
 import java.util.List;
 import java.util.logging.Logger;
 
@@ -18,6 +22,7 @@ public class MainWindow extends JFrame {
     private static final Logger LOG = Logger.getLogger(MainWindow.class.getName());
 
     private JLabel statusLabel;
+    private JPanel bottomPanel;
     private Timer statusClearTimer;
 
     private String selectedProfileId;
@@ -31,9 +36,13 @@ public class MainWindow extends JFrame {
     private ProfileBarController profileBarController;
     private TabStripController tabStripController;
     private WindowResizeSupport windowResizeSupport;
-    private DownloadToastNotifier downloadToastNotifier;
     private SparkleGlassPane sparkleGlassPane;
     private DownloadsPanel downloadsPanel;
+    private long downloadsClosedAt = 0;
+
+    private static final int RESIZE_MARGIN = 6;
+    private JPanel frameRoot;
+    private NativeResizeHook nativeResizeHook;
 
     public MainWindow() {
         this(null);
@@ -41,6 +50,7 @@ public class MainWindow extends JFrame {
 
     public MainWindow(String startupTarget) {
         super("CometBrowser");
+        setIconImages(CometIcon.images());
         this.pendingStartupTarget = startupTarget;
         setUndecorated(true);
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
@@ -54,7 +64,7 @@ public class MainWindow extends JFrame {
         }
         setMinimumSize(new Dimension(600, 450));
 
-        getContentPane().setBackground(Theme.VOID);
+        getContentPane().setBackground(Theme.colors().VOID);
 
         addWindowListener(new WindowAdapter() {
             @Override
@@ -72,15 +82,16 @@ public class MainWindow extends JFrame {
         sparkleGlassPane.setVisible(true);
 
         windowResizeSupport = new WindowResizeSupport(this, () -> isMaximized,
-                () -> tabStripController.suspendForegroundForResize(),
-                () -> tabStripController.resumeForegroundAfterResize(),
+                () -> { },                                              // onResizeStart: ничего не прячем
+                () -> tabStripController.resumeForegroundAfterResize(), // onResizeEnd
                 () -> SettingsManager.getInstance().saveWindowBounds(getBounds(), false));
-        windowResizeSupport.install();
+        // windowResizeSupport.install() НЕ вызываем: ресайзом занимается NativeResizeHook (§3.4),
+        // computeResizeEdge по-прежнему нужен TitleBarPanel (запрет drag окна от краёв)
 
-        downloadToastNotifier = new DownloadToastNotifier(this, this::openDownloadsPanel);
         DownloadManager.getInstance().addStartListener(entry ->
-                SwingUtilities.invokeLater(() ->
-                        downloadToastNotifier.show(entry, titleBarPanel.getDownloadsButton())));
+                SwingUtilities.invokeLater(() -> openDownloadsPanel(true)));
+        DownloadManager.getInstance().addListener(() ->
+                SwingUtilities.invokeLater(() -> titleBarPanel.getDownloadsButton().repaint()));
 
         profileBarController.rebuild();
 
@@ -108,6 +119,10 @@ public class MainWindow extends JFrame {
         if (pendingStartupTarget != null && !pendingStartupTarget.isBlank()) {
             SwingUtilities.invokeLater(this::openPendingStartupTarget);
         }
+
+        // Нативный ресайз (§3.4): окно должно быть показано, чтобы HWND существовал
+        SwingUtilities.invokeLater(() ->
+                nativeResizeHook = NativeResizeHook.install(this, RESIZE_MARGIN, () -> isMaximized));
     }
 
     private void openPendingStartupTarget() {
@@ -138,7 +153,7 @@ public class MainWindow extends JFrame {
 
             @Override
             public void onDownloads(JButton anchorButton) {
-                openDownloadsPanel();
+                openDownloadsPanel(false);
             }
 
             @Override
@@ -179,21 +194,39 @@ public class MainWindow extends JFrame {
 
         statusLabel = new JLabel(" ");
         statusLabel.setFont(Theme.FONT_SMALL);
-        statusLabel.setForeground(Theme.DIM);
+        statusLabel.setForeground(Theme.colors().DIM);
         statusLabel.setBorder(new EmptyBorder(2, 12, 2, 12));
         statusLabel.setOpaque(true);
-        statusLabel.setBackground(Theme.VOID);
+        statusLabel.setBackground(Theme.colors().VOID);
 
-        statusClearTimer = new Timer(3000, e -> statusLabel.setText(" "));
+        statusClearTimer = new Timer(3000, e -> {
+            statusLabel.setText(" ");
+            setStatusBarVisible(false);
+        });
         statusClearTimer.setRepeats(false);
 
         JPanel bottom = new JPanel(new BorderLayout());
         bottom.setOpaque(false);
         bottom.add(statusLabel, BorderLayout.WEST);
+        bottomPanel = bottom;
+        bottom.setVisible(false);   // пустая полоса статуса не занимает место внизу окна
 
-        add(titleBarPanel.getView(), BorderLayout.NORTH);
-        add(tabStripController.getView(), BorderLayout.CENTER);
-        add(bottom, BorderLayout.SOUTH);
+        frameRoot = new JPanel(new BorderLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                g.setColor(Theme.colors().VOID);
+                g.fillRect(0, 0, getWidth(), getHeight());
+                if (!isMaximized) {                       // тонкая обводка окна
+                    g.setColor(Theme.colors().BORDER);
+                    g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);
+                }
+            }
+        };
+        applyFrameBorder();
+        frameRoot.add(titleBarPanel.getView(), BorderLayout.NORTH);
+        frameRoot.add(tabStripController.getView(), BorderLayout.CENTER);
+        frameRoot.add(bottom, BorderLayout.SOUTH);
+        setContentPane(frameRoot);
 
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(event -> {
             if (event.getID() == KeyEvent.KEY_PRESSED
@@ -201,6 +234,7 @@ public class MainWindow extends JFrame {
                 Component owner = KeyboardFocusManager
                         .getCurrentKeyboardFocusManager().getFocusOwner();
                 if (!(owner instanceof javax.swing.text.JTextComponent)
+                        && !(owner instanceof AbstractButton)
                         && !(owner instanceof Canvas)) {
                     event.consume();
                     return true;
@@ -208,6 +242,12 @@ public class MainWindow extends JFrame {
             }
             return false;
         });
+    }
+
+    private void applyFrameBorder() {
+        int m = isMaximized ? 0 : RESIZE_MARGIN;
+        frameRoot.setBorder(new EmptyBorder(m, m, m, m));
+        frameRoot.revalidate();
     }
 
     private void toggleMaximize() {
@@ -230,9 +270,9 @@ public class MainWindow extends JFrame {
         int w = screenBounds.width - screenInsets.left - screenInsets.right;
         int h = screenBounds.height - screenInsets.top - screenInsets.bottom;
 
-        tabStripController.suspendForegroundForResize();
         setBounds(x, y, w, h);
         isMaximized = true;
+        applyFrameBorder();
         titleBarPanel.setMaximized(true);
         SettingsManager.getInstance().saveWindowBounds(normalBounds, true);
         tabStripController.resumeForegroundAfterResize();
@@ -240,27 +280,31 @@ public class MainWindow extends JFrame {
     }
 
     private void restoreFromMaximize() {
-        tabStripController.suspendForegroundForResize();
         if (normalBounds != null) setBounds(normalBounds);
         isMaximized = false;
+        applyFrameBorder();
         titleBarPanel.setMaximized(false);
         SettingsManager.getInstance().saveWindowBounds(getBounds(), false);
         tabStripController.resumeForegroundAfterResize();
     }
 
-    private void openDownloadsPanel() {
+    private void openDownloadsPanel(boolean peek) {
         if (downloadsPanel != null && downloadsPanel.isDisplayable()) {
-            downloadsPanel.dispose();
+            if (!peek) downloadsPanel.dispose();           // клик по кнопке — закрыть (toggle)
             return;
         }
+        // клик по кнопке закрыл панель через потерю фокуса за миг до этого — не открывать её снова
+        if (!peek && System.nanoTime() - downloadsClosedAt < 250_000_000L) return;
+
         downloadsPanel = new DownloadsPanel(this, titleBarPanel.getDownloadsButton());
         downloadsPanel.addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosed(WindowEvent e) {
+            @Override public void windowClosed(WindowEvent e) {
+                downloadsClosedAt = System.nanoTime();
                 downloadsPanel = null;
             }
         });
         downloadsPanel.setVisible(true);
+        if (peek) downloadsPanel.peek(5000);
     }
 
     private void onProfileSelected(String profileId) {
@@ -276,16 +320,25 @@ public class MainWindow extends JFrame {
     }
 
     private void onProfileRenamed(BrowserProfile profile) {
-        setStatus("Планета переименована в «" + profile.getName() + "».");
+        setStatus("Орбита переименована в «" + profile.getName() + "».");
     }
 
     private void onProfileDeleteRequested(BrowserProfile profile) {
         List<BrowserProfile> all = ProfileManager.getInstance().getAllProfiles();
         if (all.size() <= 1) {
-            setStatus("Нельзя удалить последнюю планету.");
+            setStatus("Нельзя удалить последнюю орбиту.");
             return;
         }
 
+        if (!all.contains(profile)) return;
+        long tabCount = SessionPersistenceService.getInstance().getActiveSessions().stream()
+                .filter(s -> profile.getId().equals(s.getProfileId())).count();
+        if (!UiDialogs.confirmOrbitDeletion(this, profile.getName(), tabCount)) return;
+
+        // A modal dialog runs a nested event loop. Verify the target again before closing any tabs.
+        ProfileManager manager = ProfileManager.getInstance();
+        if (manager.getProfile(profile.getId()) != profile || manager.getAllProfiles().size() <= 1) return;
+        boolean deletingCurrent = profile.getId().equals(selectedProfileId);
         tabStripController.removeProfileTabs(profile.getId());
         WebViewEnvironmentManager.getInstance().destroyEnvironment(profile.getId());
 
@@ -297,11 +350,14 @@ public class MainWindow extends JFrame {
         ProfileManager.getInstance().deleteProfile(profile.getId());
 
         List<BrowserProfile> remaining = ProfileManager.getInstance().getAllProfiles();
-        selectedProfileId = remaining.get(0).getId();
+        if (deletingCurrent) {
+            int index = Math.min(all.indexOf(profile), remaining.size() - 1);
+            selectedProfileId = remaining.get(index).getId();
+        }
         profileBarController.rebuild();
         profileBarController.setSelectedProfileId(selectedProfileId);
-        tabStripController.switchToProfile(selectedProfileId);
-        setStatus("Планета «" + profile.getName() + "» удалена.");
+        if (deletingCurrent) onProfileSelected(selectedProfileId);
+        setStatus("Орбита «" + profile.getName() + "» удалена.");
         LOG.info("[MainWindow] Deleted profile=" + profile.getId());
     }
 
@@ -312,10 +368,18 @@ public class MainWindow extends JFrame {
 
     private void setStatus(String text) {
         statusLabel.setText(text);
+        setStatusBarVisible(true);
         statusClearTimer.restart();
     }
 
+    private void setStatusBarVisible(boolean visible) {
+        if (bottomPanel == null || bottomPanel.isVisible() == visible) return;
+        bottomPanel.setVisible(visible);
+        if (frameRoot != null) frameRoot.revalidate();
+    }
+
     private void onExit() {
+        setVisible(false);   // окно исчезает сразу, ожидание WebView2 уже без видимого окна
         LOG.info("[MainWindow] Exiting...");
 
         windowResizeSupport.uninstall();
@@ -334,6 +398,8 @@ public class MainWindow extends JFrame {
         } catch (Exception ignored) {
         }
 
+        awaitWebViewShutdown(8000);
+
         SessionPersistenceService.getInstance().saveAll();
         ProfileManager.getInstance().saveAll();
         SettingsManager.getInstance().save();
@@ -341,5 +407,38 @@ public class MainWindow extends JFrame {
         zvezdo4et.cometbrowser.util.AppLogger.shutdown();
         dispose();
         System.exit(0);
+    }
+
+    /**
+     * Ждёт, пока процессы msedgewebview2.exe наших профилей завершатся.
+     * Release окружения возвращает управление сразу, а запись куки на диск
+     * происходит в процессе WebView2 уже после — без ожидания System.exit(0)
+     * убивал JVM раньше, и сессии на сайтах терялись.
+     */
+    private void awaitWebViewShutdown(long timeoutMs) {
+        List<String> folders = ProfileManager.getInstance().getAllProfiles().stream()
+                .map(p -> (p.getDataDir() + File.separator + "webview2").toLowerCase())
+                .toList();
+        if (folders.isEmpty()) return;
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            boolean alive = ProcessHandle.allProcesses().anyMatch(ph ->
+                    ph.info().command().map(c -> c.toLowerCase().endsWith("msedgewebview2.exe")).orElse(false)
+                            && ph.info().commandLine()
+                            .map(cl -> {
+                                String l = cl.toLowerCase();
+                                return folders.stream().anyMatch(l::contains);
+                            })
+                            .orElse(false));
+            if (!alive) return;
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+        LOG.warning("[MainWindow] WebView2 processes still alive after " + timeoutMs
+                + "ms, exiting anyway");
     }
 }

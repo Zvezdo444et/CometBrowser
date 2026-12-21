@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 public class ProfileBarController {
 
     private static final String ICON_CLOSE_TAB = "\u2715";
-    private static final Color DRAG_HIGHLIGHT = new Color(0x7C, 0x1F, 0x4A);
+
 
     private final JPanel profileBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 6));
     private final JScrollPane scrollPane;
@@ -78,7 +78,7 @@ public class ProfileBarController {
             profileBar.add(buildProfileButton(profile));
         }
 
-        JButton addBtn = makeTextButton("+ Планета");
+        JButton addBtn = makeTextButton("+ Орбита");
         addBtn.addActionListener(e -> showAddProfileDialog());
         profileBar.add(addBtn);
 
@@ -251,18 +251,17 @@ public class ProfileBarController {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 boolean isDragging = Boolean.TRUE.equals(getClientProperty("dragging"));
-                Color bg = isDragging ? DRAG_HIGHLIGHT
-                        : profile.getId().equals(selectedProfileId) ? Theme.ACTIVE_BG
-                        : hovered ? Theme.CRATER : Theme.NEBULA;
+                Color bg = (isDragging || profile.getId().equals(selectedProfileId)) ? Theme.colors().ACTIVE_BG
+                        : hovered ? Theme.colors().CRATER : Theme.colors().NEBULA;
                 g2.setColor(bg);
-                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 8, 8));
+                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 18, 18));
                 if (isDragging) {
-                    g2.setColor(new Color(0xC0, 0x40, 0x80));
+                    g2.setColor(Theme.colors().TAIL);
                     g2.setStroke(new BasicStroke(1.5f));
-                    g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 8, 8));
+                    g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 18, 18));
                 } else if (profile.getId().equals(selectedProfileId)) {
-                    g2.setColor(Theme.COMET);
-                    g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 8, 8));
+                    g2.setColor(Theme.colors().COMET);
+                    g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 18, 18));
                 }
                 g2.dispose();
             }
@@ -275,14 +274,18 @@ public class ProfileBarController {
         try {
             dotColor = Color.decode(profile.getAvatarColor());
         } catch (Exception ex) {
-            dotColor = Theme.COMET;
+            dotColor = Theme.colors().COMET;
         }
 
         JPanel dot = UiKit.makeDot(dotColor);
-        JLabel nameLbl = new JLabel(profile.getName());
+        JLabel nameLbl = new JLabel();
+        nameLbl.putClientProperty("html.disable", true);
+        nameLbl.setText(profile.getName());
         nameLbl.setFont(Theme.FONT_REGULAR);
-        nameLbl.setForeground(Theme.STARDUST);
-        nameLbl.setToolTipText("Двойной клик — переименовать");
+        nameLbl.setForeground(Theme.colors().STARDUST);
+        nameLbl.setToolTipText("Орбита «" + profile.getName() + "» · Двойной клик — переименовать");
+        Dimension textSize = nameLbl.getPreferredSize();
+        if (textSize.width > 168) nameLbl.setPreferredSize(new Dimension(168, textSize.height));
         nameLbl.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
         JButton deleteBtn = new JButton(ICON_CLOSE_TAB) {
@@ -290,7 +293,7 @@ public class ProfileBarController {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getModel().isRollover() ? Theme.DELETE_HOVER : Theme.DIM);
+                g2.setColor(getModel().isRollover() ? Theme.colors().ALERT : Theme.colors().DIM);
                 g2.setFont(Theme.FONT_ICON_SMALL);
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(getText(),
@@ -306,6 +309,8 @@ public class ProfileBarController {
         deleteBtn.setFocusable(false);
         deleteBtn.setVisible(false);
         deleteBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        deleteBtn.setToolTipText("Удалить орбиту «" + profile.getName() + "»…");
+        deleteBtn.getAccessibleContext().setAccessibleName(deleteBtn.getToolTipText());
         deleteBtn.addActionListener(e -> onProfileDeleteRequested.accept(profile));
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
@@ -314,12 +319,17 @@ public class ProfileBarController {
         left.add(nameLbl);
 
         btn.add(left, BorderLayout.CENTER);
-        btn.add(deleteBtn, BorderLayout.EAST);
+        // Keep adjacent orbits stationary when the delete action appears.
+        JPanel slot = new JPanel(new BorderLayout());
+        slot.setOpaque(false);
+        slot.setPreferredSize(new Dimension(18, 18));
+        slot.add(deleteBtn);
+        btn.add(slot, BorderLayout.EAST);
 
         MouseAdapter hoverListener = new MouseAdapter() {
             @Override
             public void mouseEntered(MouseEvent e) {
-                deleteBtn.setVisible(true);
+                deleteBtn.setVisible(ProfileManager.getInstance().getAllProfiles().size() > 1);
                 btn.repaint();
             }
 
@@ -339,6 +349,7 @@ public class ProfileBarController {
             }
         };
         btn.addMouseListener(hoverListener);
+        slot.addMouseListener(hoverListener);
         left.addMouseListener(hoverListener);
         dot.addMouseListener(hoverListener);
         nameLbl.addMouseListener(hoverListener);
@@ -354,9 +365,9 @@ public class ProfileBarController {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getModel().isRollover() ? Theme.CRATER : Theme.NEBULA);
-                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 8, 8));
-                g2.setColor(Theme.DIM);
+                g2.setColor(getModel().isRollover() ? Theme.colors().CRATER : Theme.colors().NEBULA);
+                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 18, 18));
+                g2.setColor(Theme.colors().DIM);
                 g2.setFont(Theme.FONT_REGULAR);
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(getText(),
@@ -375,7 +386,7 @@ public class ProfileBarController {
     }
 
     private void showAddProfileDialog() {
-        JDialog dialog = UiDialogs.createDialog(dialogOwner, "Новая планета");
+        JDialog dialog = UiDialogs.createDialog(dialogOwner, "Новая орбита");
         JTextField field = UiDialogs.createField("");
 
         JPanel content = new JPanel();
@@ -383,8 +394,8 @@ public class ProfileBarController {
         content.setOpaque(false);
         content.setBorder(new EmptyBorder(16, 24, 8, 24));
 
-        JLabel lbl = new JLabel("Название планеты");
-        lbl.setForeground(Theme.DIM);
+        JLabel lbl = new JLabel("Название орбиты");
+        lbl.setForeground(Theme.colors().DIM);
         lbl.setFont(Theme.FONT_SMALL);
         lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         content.add(lbl);
@@ -414,7 +425,7 @@ public class ProfileBarController {
     }
 
     private void showRenameProfileDialog(BrowserProfile profile) {
-        JDialog dialog = UiDialogs.createDialog(dialogOwner, "Переименовать планету");
+        JDialog dialog = UiDialogs.createDialog(dialogOwner, "Переименовать орбиту");
         JTextField field = UiDialogs.createField(profile.getName());
 
         JPanel content = new JPanel();
@@ -423,7 +434,7 @@ public class ProfileBarController {
         content.setBorder(new EmptyBorder(16, 24, 8, 24));
 
         JLabel lbl = new JLabel("Новое название");
-        lbl.setForeground(Theme.DIM);
+        lbl.setForeground(Theme.colors().DIM);
         lbl.setFont(Theme.FONT_SMALL);
         lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
         content.add(lbl);

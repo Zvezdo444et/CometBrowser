@@ -33,9 +33,9 @@ public class DownloadToastNotifier {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(Theme.NEBULA);
+                g2.setColor(Theme.colors().NEBULA);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
-                g2.setColor(Theme.BORDER);
+                g2.setColor(Theme.colors().BORDER);
                 g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 12, 12));
                 g2.dispose();
             }
@@ -46,7 +46,7 @@ public class DownloadToastNotifier {
 
         JLabel icon = new JLabel("\u2193");
         icon.setFont(Theme.FONT_ICON.deriveFont(18f));
-        icon.setForeground(Theme.COMET);
+        icon.setForeground(Theme.colors().COMET);
         icon.setBorder(new EmptyBorder(0, 0, 0, 4));
 
         JPanel textCol = new JPanel();
@@ -55,13 +55,13 @@ public class DownloadToastNotifier {
 
         JLabel headline = new JLabel("Загрузка началась");
         headline.setFont(Theme.FONT_SMALL);
-        headline.setForeground(Theme.DIM);
+        headline.setForeground(Theme.colors().DIM);
         headline.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         String name = (entry.filename == null || entry.filename.isBlank()) ? "Файл" : entry.filename;
         JLabel nameLbl = new JLabel(name);
         nameLbl.setFont(Theme.FONT_REGULAR);
-        nameLbl.setForeground(Theme.STARDUST);
+        nameLbl.setForeground(Theme.colors().STARDUST);
         nameLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         textCol.add(headline);

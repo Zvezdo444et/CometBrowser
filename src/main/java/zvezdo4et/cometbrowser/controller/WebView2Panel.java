@@ -8,6 +8,7 @@ import com.sun.jna.platform.win32.WinDef.HWND;
 import com.sun.jna.platform.win32.WinDef.RECT;
 import zvezdo4et.cometbrowser.native_.CometWebView2Library;
 import zvezdo4et.cometbrowser.native_.WebView2Thread;
+import zvezdo4et.cometbrowser.util.Theme;
 
 import javax.swing.*;
 import java.awt.*;
@@ -46,6 +47,8 @@ public class WebView2Panel extends Canvas {
     private String downloadsFolder;
 
     private volatile boolean backgroundState = false;
+    private volatile boolean shown = false;            // выбрана ли карточка "web" в этой вкладке
+    private volatile boolean lastNativeVisible = false; // что мы реально отправили в нативку
 
     private Consumer<String> onTitleChanged;
     private Consumer<String> onUrlChanged;
@@ -67,7 +70,7 @@ public class WebView2Panel extends Canvas {
         this.userDataFolder = userDataFolder;
         this.initialUrl = initialUrl;
         this.sharedEnv = sharedEnv;
-        setBackground(Color.BLACK);
+        setBackground(Theme.colors().VOID);                      // было Color.BLACK -> чёрная вспышка
         setMinimumSize(new Dimension(1, 1));
 
         resizeDebounce = new Timer(80, e -> doResizeFromEdt());
@@ -87,7 +90,7 @@ public class WebView2Panel extends Canvas {
             }
         });
 
-        LOG.info("[WebView2Panel] Created for userDataFolder=" + userDataFolder + " initialUrl=" + initialUrl
+        LOG.fine("[WebView2Panel] Created for userDataFolder=" + userDataFolder + " initialUrl=" + initialUrl
                 + " sharedEnv=" + sharedEnv);
     }
 
@@ -115,42 +118,42 @@ public class WebView2Panel extends Canvas {
         this.downloadListener = l;
     }
 
+    /** Canvas не должен стирать фон сам: это и есть мерцание. */
+    @Override
+    public void update(Graphics g) {
+        paint(g);
+    }
+
+    @Override
+    public void paint(Graphics g) {
+        g.setColor(Theme.colors().VOID);
+        g.fillRect(0, 0, getWidth(), getHeight());
+    }
+
+    public void setShown(boolean s) {
+        this.shown = s;
+        syncNativeVisibility();
+        if (s) forceResize();
+    }
+
     public void setBackgroundState(boolean inBackground) {
         this.backgroundState = inBackground;
-        if (handle == null) return;
-        setNativeVisible(!inBackground);
-        if (!inBackground) {
-            forceResize();
-        }
+        syncNativeVisibility();
+        if (!inBackground) forceResize();
     }
 
     public boolean isBackgroundState() {
         return backgroundState;
     }
 
-    public void hideNativeViewSync() {
-        setNativeVisible(false);
-    }
-
-    public void showNativeViewSync() {
-        setNativeVisible(true);
-    }
-
-    private void setNativeVisible(boolean visible) {
+    /** ЕДИНСТВЕННОЕ место, где вызывается CometWV2_SetVisible. */
+    private void syncNativeVisibility() {
         Pointer h = handle;
         if (h == null) return;
-        try {
-            WebView2Thread.getInstance().submit(() -> {
-                try {
-                    lib.CometWV2_SetVisible(h, visible);
-                } catch (UnsatisfiedLinkError ex) {
-                    LOG.warning("[WebView2Panel] CometWV2_SetVisible not available: " + ex.getMessage());
-                }
-                return null;
-            });
-        } catch (Exception ex) {
-            LOG.warning("[WebView2Panel] setNativeVisible failed: " + ex.getMessage());
-        }
+        boolean v = shown && !backgroundState;
+        if (v == lastNativeVisible) return;              // ничего не изменилось — ничего не шлём
+        lastNativeVisible = v;
+        WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_SetVisible(h, v));
     }
 
     @Override
@@ -163,7 +166,6 @@ public class WebView2Panel extends Canvas {
     public void removeNotify() {
         resizeDebounce.stop();
         resizePending = false;
-        hideNativeViewSync();
         super.removeNotify();
     }
 
@@ -173,7 +175,7 @@ public class WebView2Panel extends Canvas {
             if (h != null) {
                 lastResizeW = -1;
                 lastResizeH = -1;
-                setNativeVisible(!backgroundState);
+                syncNativeVisibility();
                 SwingUtilities.invokeLater(() -> {
                     Timer t = new Timer(100, ev -> doResizeFromEdt());
                     t.setRepeats(false);
@@ -278,7 +280,9 @@ public class WebView2Panel extends Canvas {
                 int ht = rc.bottom - rc.top;
                 if (w > 0 && ht > 0) {
                     lib.CometWV2_Resize(h, 0, 0, w, ht);
-                    lib.CometWV2_SetVisible(h, !backgroundState);
+                    boolean v = shown && !backgroundState;
+                    lastNativeVisible = v;
+                    lib.CometWV2_SetVisible(h, v);
                     SwingUtilities.invokeLater(this::forceResize);
                     return;
                 }
@@ -316,7 +320,6 @@ public class WebView2Panel extends Canvas {
         final int fw = w, fht = ht;
         WebView2Thread.getInstance().submitAsync(() -> {
             lib.CometWV2_Resize(h, 0, 0, fw, fht);
-            lib.CometWV2_SetVisible(h, !backgroundState);
             SwingUtilities.invokeLater(() -> {
                 resizePending = false;
                 if (!isDisplayable()) return;
@@ -340,7 +343,7 @@ public class WebView2Panel extends Canvas {
             this.initialUrl = url;
             return;
         }
-        LOG.info("[WebView2Panel] navigate: " + url);
+        LOG.fine("[WebView2Panel] navigate: " + url);
         WString wurl = new WString(url);
         WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_Navigate(h, wurl));
     }
@@ -357,16 +360,13 @@ public class WebView2Panel extends Canvas {
         WebView2Thread.getInstance().submitAsync(() -> lib.CometWV2_GoForward(h));
     }
 
-    public boolean canGoBack() {
+    public void queryNavState(java.util.function.BiConsumer<Boolean, Boolean> cb) {
         Pointer h = handle;
-        if (h == null) return false;
-        return WebView2Thread.getInstance().submit(() -> lib.CometWV2_CanGoBack(h));
-    }
-
-    public boolean canGoForward() {
-        Pointer h = handle;
-        if (h == null) return false;
-        return WebView2Thread.getInstance().submit(() -> lib.CometWV2_CanGoForward(h));
+        if (h == null) return;
+        WebView2Thread.getInstance().submitAsync(() -> {
+            boolean b = lib.CometWV2_CanGoBack(h), f = lib.CometWV2_CanGoForward(h);
+            SwingUtilities.invokeLater(() -> cb.accept(b, f));
+        });
     }
 
     public void reload() {
@@ -388,28 +388,21 @@ public class WebView2Panel extends Canvas {
     }
 
     public void forceResize() {
-        SwingUtilities.invokeLater(() -> {
-            if (!isDisplayable()) return;
-            if (isVisible()) {
-                setVisible(false);
-                setVisible(true);
-            }
-            lastResizeW = -1;
-            lastResizeH = -1;
-            Timer t = new Timer(80, ev -> doResizeFromEdt());
-            t.setRepeats(false);
-            t.start();
-        });
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater(this::forceResize);
+            return;
+        }
+        lastResizeW = -1;
+        lastResizeH = -1;
+        resizeDebounce.restart();
     }
 
     public void lowerNativeFocusSync() {
         long hwndLong = Native.getComponentID(this);
         if (hwndLong == 0) return;
         HWND hwnd = new HWND(Pointer.createConstant(hwndLong));
-        WebView2Thread.getInstance().submit(() -> {
-            User32.INSTANCE.SetFocus(hwnd);
-            return null;
-        });
+        WebView2Thread.getInstance().submitAsync(() ->
+            User32.INSTANCE.SetFocus(hwnd));
     }
 
     public void dispose() {

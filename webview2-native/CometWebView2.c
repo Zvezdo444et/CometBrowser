@@ -320,9 +320,12 @@ static HRESULT STDMETHODCALLTYPE DownloadProgressHandler_Invoke(
     (void)args;
     DownloadProgressHandler *self = (DownloadProgressHandler*)this_;
     if (!self->wv->onDownloadProgress) return S_OK;
-    INT64 bytes = 0;
+    INT64 bytes = 0, total = -1;
     sender->lpVtbl->get_BytesReceived(sender, &bytes);
-    self->wv->onDownloadProgress(self->filePath, (long long)bytes, self->totalBytes, self->wv->downloadUserData);
+    sender->lpVtbl->get_TotalBytesToReceive(sender, &total);   // раньше брался один раз на старте (часто -1)
+    if (total > 0) self->totalBytes = (long long)total;
+    else total = self->totalBytes;
+    self->wv->onDownloadProgress(self->filePath, (long long)bytes, (long long)total, self->wv->downloadUserData);
     return S_OK;
 }
 
@@ -594,6 +597,15 @@ static HRESULT STDMETHODCALLTYPE CtrlHandler_Invoke(
     DbgLog("[CometWV2] CtrlHandler_Invoke bounds=(%ld,%ld,%ld,%ld) hwnd=%p pendingUrl=%ls\n",
            (long)rc.left, (long)rc.top, (long)rc.right, (long)rc.bottom,
            (void*)wv->hwnd, wv->pendingUrl);
+    {
+        ICoreWebView2Controller2 *c2 = NULL;
+        if (SUCCEEDED(controller->lpVtbl->QueryInterface(
+                controller, &IID_ICoreWebView2Controller2, (void**)&c2)) && c2) {
+            COREWEBVIEW2_COLOR bg = { 255, 0x08, 0x0B, 0x14 };   // A, R, G, B = Theme.VOID
+            c2->lpVtbl->put_DefaultBackgroundColor(c2, bg);
+            c2->lpVtbl->Release(c2);
+        }
+    }
     controller->lpVtbl->put_Bounds(controller, rc);
     controller->lpVtbl->put_IsVisible(controller, TRUE);
 

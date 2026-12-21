@@ -26,7 +26,7 @@ public class HomePanel extends JPanel {
     public HomePanel(Consumer<String> onNavigate) {
         this.onNavigate = onNavigate;
         setLayout(new BorderLayout());
-        setBackground(Theme.VOID);
+        setBackground(Theme.colors().VOID);
         setOpaque(true);
 
         JPanel outerCenter = new JPanel(new GridBagLayout());
@@ -35,30 +35,32 @@ public class HomePanel extends JPanel {
         JPanel content = new JPanel();
         content.setOpaque(false);
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBorder(new EmptyBorder(40, 40, 40, 40));
+        content.setBorder(new EmptyBorder(16, 24, 16, 24));
 
-        JLabel logo = new JLabel("COMET");
+        JLabel logo = new JLabel("COMET", zvezdo4et.cometbrowser.util.CometIcon.at(56), SwingConstants.CENTER);
+        logo.setIconTextGap(14);
         logo.setFont(Theme.FONT_TITLE.deriveFont(36f));
-        logo.setForeground(Theme.STARDUST);
+        logo.setForeground(Theme.colors().STARDUST);
         logo.setAlignmentX(Component.CENTER_ALIGNMENT);
         content.add(logo);
-        content.add(Box.createVerticalStrut(24));
+        content.add(Box.createVerticalStrut(20));
 
         activeSearchField = buildSearchField();
+        activeSearchField.setMinimumSize(new Dimension(260, 44));
         activeSearchField.setMaximumSize(new Dimension(560, 44));
         activeSearchField.setPreferredSize(new Dimension(560, 44));
         activeSearchField.setAlignmentX(Component.CENTER_ALIGNMENT);
         content.add(activeSearchField);
-        content.add(Box.createVerticalStrut(36));
+        content.add(Box.createVerticalStrut(26));
 
         JLabel bmLabel = new JLabel("Закладки");
         bmLabel.setFont(Theme.FONT_BOLD);
-        bmLabel.setForeground(Theme.DIM);
+        bmLabel.setForeground(Theme.colors().DIM);
         bmLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
         content.add(bmLabel);
         content.add(Box.createVerticalStrut(12));
 
-        bookmarksGrid = new JPanel(new WrapLayout(FlowLayout.CENTER, 12, 12));
+        bookmarksGrid = new BookmarkGrid();
         bookmarksGrid.setOpaque(false);
 
         JScrollPane scroll = new JScrollPane(bookmarksGrid,
@@ -68,7 +70,8 @@ public class HomePanel extends JPanel {
         scroll.getViewport().setOpaque(false);
         scroll.setBorder(null);
         scroll.setAlignmentX(Component.CENTER_ALIGNMENT);
-        scroll.setMaximumSize(new Dimension(760, 300));
+        scroll.setMinimumSize(new Dimension(260, 100));
+        scroll.setMaximumSize(new Dimension(760, 230));
         scroll.setPreferredSize(new Dimension(760, 300));
         scroll.getVerticalScrollBar().setUnitIncrement(16);
         CometScrollBarUI.apply(scroll.getVerticalScrollBar(), 8);
@@ -103,9 +106,38 @@ public class HomePanel extends JPanel {
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridx = 0;
         gbc.gridy = 0;
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.weightx = 1;
         outerCenter.add(content, gbc);
 
         add(outerCenter, BorderLayout.CENTER);
+    }
+
+    @Override protected void paintComponent(Graphics g) {
+        super.paintComponent(g);
+        Graphics2D g2 = (Graphics2D) g.create();
+        int w = getWidth(), h = getHeight();
+        var palette = Theme.colors();
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setPaint(new RadialGradientPaint(w * .5f, h * 1.05f, Math.max(1f, w * .72f),
+                new float[]{0f, 1f}, new Color[]{palette.GLOW, palette.VOID}));
+        g2.fillRect(0, 0, w, h);
+        java.util.Random stars = new java.util.Random(143);
+        for (int i = 0; i < Math.min(280, (long) w * h / 6600); i++) {
+            int x = stars.nextInt(w), y = stars.nextInt(h);
+            float r = stars.nextFloat() * 1.6f + .5f;
+            g2.setComposite(AlphaComposite.SrcOver.derive(.14f + stars.nextFloat() * .40f));
+            g2.setColor(palette.STARDUST);
+            g2.fill(new Ellipse2D.Float(x, y, r, r));
+        }
+        g2.setComposite(AlphaComposite.SrcOver.derive(.15f));
+        g2.setColor(palette.COMET);
+        g2.rotate(-.19, w * .5, h * .65);
+        for (int i = 0; i < 2; i++) {
+            double top = h * (.76 + i * .075);
+            g2.draw(new Ellipse2D.Double(-w * .25, top, w * 1.6, h * 1.04));
+        }
+        g2.dispose();
     }
 
     private void updateCursorForPoint(JScrollPane scroll, JPanel grid, Point viewportPoint) {
@@ -124,10 +156,18 @@ public class HomePanel extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(hasFocus() ? Theme.NEBULA : Theme.CRATER);
-                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
-                g2.setColor(hasFocus() ? Theme.COMET : Theme.BORDER);
-                g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 12, 12));
+                g2.setColor(hasFocus() ? Theme.colors().NEBULA : Theme.colors().CRATER);
+                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 36, 36));
+                g2.setColor(hasFocus() ? Theme.colors().COMET : Theme.colors().BORDER);
+                g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 36, 36));
+                if (getText().isEmpty() && !hasFocus()) {
+                    String hint = "Поиск или адрес сайта";
+                    g2.setFont(Theme.FONT_REGULAR.deriveFont(14f));
+                    g2.setColor(Theme.colors().DIM);
+                    FontMetrics fm = g2.getFontMetrics();
+                    g2.drawString(hint, (getWidth() - fm.stringWidth(hint)) / 2,
+                            (getHeight() + fm.getAscent() - fm.getDescent()) / 2);
+                }
                 g2.dispose();
                 super.paintComponent(g);
             }
@@ -140,8 +180,8 @@ public class HomePanel extends JPanel {
         field.setOpaque(false);
         field.setBorder(BorderFactory.createEmptyBorder(0, 18, 0, 18));
         field.setFont(Theme.FONT_REGULAR.deriveFont(15f));
-        field.setForeground(Theme.STARDUST);
-        field.setCaretColor(Theme.COMET);
+        field.setForeground(Theme.colors().STARDUST);
+        field.setCaretColor(Theme.colors().COMET);
         field.setCursor(Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR));
         field.setHorizontalAlignment(JTextField.CENTER);
 
@@ -209,9 +249,9 @@ public class HomePanel extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(Theme.NEBULA);
+                g2.setColor(Theme.colors().NEBULA);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 10, 10));
-                g2.setColor(Theme.BORDER);
+                g2.setColor(Theme.colors().BORDER);
                 g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 10, 10));
                 g2.dispose();
             }
@@ -246,12 +286,12 @@ public class HomePanel extends JPanel {
 
         JLabel nameLbl = new JLabel(bookmark.getName());
         nameLbl.setFont(Theme.FONT_REGULAR);
-        nameLbl.setForeground(Theme.STARDUST);
+        nameLbl.setForeground(Theme.colors().STARDUST);
         nameLbl.setMaximumSize(new Dimension(148, 20));
 
         JLabel urlLbl = new JLabel(shortUrl(bookmark.getUrl()));
         urlLbl.setFont(Theme.FONT_SMALL);
-        urlLbl.setForeground(Theme.DIM);
+        urlLbl.setForeground(Theme.colors().DIM);
         urlLbl.setMaximumSize(new Dimension(148, 16));
 
         JButton editBtn = new JButton(iconChar("edit")) {
@@ -259,7 +299,7 @@ public class HomePanel extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getModel().isRollover() ? Theme.TAIL : Theme.DIM);
+                g2.setColor(getModel().isRollover() ? Theme.colors().TAIL : Theme.colors().DIM);
                 g2.setFont(Theme.FONT_ICON_SMALL);
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(getText(),
@@ -282,7 +322,7 @@ public class HomePanel extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(getModel().isRollover() ? Theme.ALERT : Theme.DIM);
+                g2.setColor(getModel().isRollover() ? Theme.colors().ALERT : Theme.colors().DIM);
                 g2.setFont(Theme.FONT_ICON_SMALL);
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(getText(),
@@ -413,7 +453,7 @@ public class HomePanel extends JPanel {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 float[] dash = {4f, 4f};
                 g2.setStroke(new BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, dash, 0));
-                g2.setColor(Theme.BORDER);
+                g2.setColor(Theme.colors().BORDER);
                 g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 10, 10));
                 g2.dispose();
             }
@@ -426,7 +466,7 @@ public class HomePanel extends JPanel {
 
         JLabel plus = new JLabel(iconChar("plus"), SwingConstants.CENTER);
         plus.setFont(Theme.FONT_ICON.deriveFont(20f));
-        plus.setForeground(Theme.DIM);
+        plus.setForeground(Theme.colors().DIM);
         plus.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         tile.add(plus, BorderLayout.CENTER);
 
@@ -438,13 +478,13 @@ public class HomePanel extends JPanel {
 
             @Override
             public void mouseEntered(MouseEvent e) {
-                plus.setForeground(Theme.STARDUST);
+                plus.setForeground(Theme.colors().STARDUST);
                 tile.repaint();
             }
 
             @Override
             public void mouseExited(MouseEvent e) {
-                plus.setForeground(Theme.DIM);
+                plus.setForeground(Theme.colors().DIM);
                 tile.repaint();
             }
         };
@@ -546,9 +586,9 @@ public class HomePanel extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(hasFocus() ? Theme.NEBULA : Theme.CRATER);
+                g2.setColor(hasFocus() ? Theme.colors().NEBULA : Theme.colors().CRATER);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 8, 8));
-                g2.setColor(hasFocus() ? Theme.COMET : Theme.BORDER);
+                g2.setColor(hasFocus() ? Theme.colors().COMET : Theme.colors().BORDER);
                 g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 8, 8));
                 g2.dispose();
                 super.paintComponent(g);
@@ -561,8 +601,8 @@ public class HomePanel extends JPanel {
         };
         field.setOpaque(false);
         field.setFont(Theme.FONT_REGULAR);
-        field.setForeground(Theme.STARDUST);
-        field.setCaretColor(Theme.COMET);
+        field.setForeground(Theme.colors().STARDUST);
+        field.setCaretColor(Theme.colors().COMET);
         field.setCursor(Cursor.getPredefinedCursor(Cursor.TEXT_CURSOR));
         field.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
         field.addFocusListener(new FocusAdapter() {
@@ -590,7 +630,7 @@ public class HomePanel extends JPanel {
         for (int i = 0; i < labels.length; i++) {
             if (i > 0) panel.add(Box.createVerticalStrut(14));
             JLabel lbl = new JLabel(labels[i]);
-            lbl.setForeground(Theme.DIM);
+            lbl.setForeground(Theme.colors().DIM);
             lbl.setFont(Theme.FONT_SMALL);
             lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
             panel.add(lbl);
@@ -609,15 +649,15 @@ public class HomePanel extends JPanel {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
                 Color bg = primary
-                        ? (getModel().isRollover() ? Theme.TAIL : Theme.COMET)
-                        : (getModel().isRollover() ? Theme.CRATER : Theme.NEBULA);
+                        ? (getModel().isRollover() ? Theme.colors().TAIL : Theme.colors().COMET)
+                        : (getModel().isRollover() ? Theme.colors().CRATER : Theme.colors().NEBULA);
                 g2.setColor(bg);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 8, 8));
                 if (!primary) {
-                    g2.setColor(Theme.BORDER);
+                    g2.setColor(Theme.colors().BORDER);
                     g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 8, 8));
                 }
-                g2.setColor(primary ? Color.WHITE : Theme.STARDUST);
+                g2.setColor(primary ? Theme.colors().VOID : Theme.colors().STARDUST);
                 g2.setFont(Theme.FONT_REGULAR);
                 FontMetrics fm = g2.getFontMetrics();
                 g2.drawString(getText(),
@@ -641,9 +681,9 @@ public class HomePanel extends JPanel {
             protected void paintComponent(Graphics g) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(Theme.NEBULA);
+                g2.setColor(Theme.colors().NEBULA);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 16, 16));
-                g2.setColor(Theme.BORDER);
+                g2.setColor(Theme.colors().BORDER);
                 g2.draw(new RoundRectangle2D.Float(0, 0, getWidth() - 1, getHeight() - 1, 16, 16));
                 g2.dispose();
             }
@@ -652,7 +692,7 @@ public class HomePanel extends JPanel {
 
         JLabel titleLbl = new JLabel(dialog.getTitle());
         titleLbl.setFont(Theme.FONT_BOLD.deriveFont(14f));
-        titleLbl.setForeground(Theme.STARDUST);
+        titleLbl.setForeground(Theme.colors().STARDUST);
         titleLbl.setBorder(new EmptyBorder(16, 24, 0, 24));
 
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 12));
@@ -735,6 +775,18 @@ public class HomePanel extends JPanel {
         }
     }
 
+    // The grid must wrap at the viewport edge, including when a scroll bar appears.
+    private static final class BookmarkGrid extends JPanel implements Scrollable {
+        BookmarkGrid() { super(new WrapLayout(FlowLayout.CENTER, 12, 12)); }
+        public boolean getScrollableTracksViewportWidth() { return true; }
+        public boolean getScrollableTracksViewportHeight() { return false; }
+        public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+        public int getScrollableUnitIncrement(Rectangle r, int orientation, int direction) { return 16; }
+        public int getScrollableBlockIncrement(Rectangle r, int orientation, int direction) {
+            return Math.max(16, r.height - 12);
+        }
+    }
+
     private static class WrapLayout extends FlowLayout {
         public WrapLayout(int align, int hgap, int vgap) {
             super(align, hgap, vgap);
@@ -761,7 +813,8 @@ public class HomePanel extends JPanel {
                     container = container.getParent();
                 }
 
-                targetWidth = container.getSize().width;
+                targetWidth = target.getParent() instanceof JViewport viewport && viewport.getWidth() > 0
+                        ? viewport.getWidth() : container.getSize().width;
                 if (targetWidth == 0) targetWidth = Integer.MAX_VALUE;
 
                 int hgap = getHgap();

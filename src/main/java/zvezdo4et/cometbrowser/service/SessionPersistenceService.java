@@ -12,6 +12,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
 
@@ -19,6 +23,13 @@ public class SessionPersistenceService {
 
     private static final Logger LOG = Logger.getLogger(SessionPersistenceService.class.getName());
     private static SessionPersistenceService instance;
+
+    private final ScheduledExecutorService saver = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "Session-Saver");
+        t.setDaemon(true);
+        return t;
+    });
+    private ScheduledFuture<?> pendingSave;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<String, TabSession> sessions = new LinkedHashMap<>();
@@ -69,8 +80,18 @@ public class SessionPersistenceService {
     }
 
     public void saveAll() {
+        synchronized (this) {
+            if (pendingSave != null) {
+                pendingSave.cancel(false);
+                pendingSave = null;
+            }
+        }
+        List<TabSession> snapshot;
+        synchronized (sessions) {
+            snapshot = new ArrayList<>(sessions.values());
+        }
         List<Map<String, Object>> raw = new ArrayList<>();
-        for (TabSession s : sessions.values()) {
+        for (TabSession s : snapshot) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", s.getId());
             entry.put("profileId", s.getProfileId());
@@ -91,33 +112,55 @@ public class SessionPersistenceService {
 
     public TabSession createSession(String profileId, String url, String title) {
         TabSession session = new TabSession(profileId, url, title);
-        sessions.put(session.getId(), session);
-        saveAll();
+        synchronized (sessions) {
+            sessions.put(session.getId(), session);
+        }
+        scheduleSave();
         return session;
     }
 
     public void updateSession(TabSession session) {
-        sessions.put(session.getId(), session);
+        synchronized (sessions) {
+            sessions.put(session.getId(), session);
+        }
+        scheduleSave();
+    }
+
+    private synchronized void scheduleSave() {
+        if (pendingSave != null && !pendingSave.isDone()) return;      // уже запланировано — склеиваем
+        pendingSave = saver.schedule(this::saveAllSafe, 600, TimeUnit.MILLISECONDS);
+    }
+
+    private synchronized void saveAllSafe() {
         saveAll();
     }
 
     public void closeSession(String sessionId) {
-        TabSession s = sessions.get(sessionId);
+        TabSession s;
+        synchronized (sessions) {
+            s = sessions.get(sessionId);
+        }
         if (s != null) {
             s.setClosed(true);
             s.setActive(false);
-            saveAll();
+            scheduleSave();
         }
     }
 
     public List<TabSession> getActiveSessions() {
-        return sessions.values().stream()
+        List<TabSession> copy;
+        synchronized (sessions) {
+            copy = new ArrayList<>(sessions.values());
+        }
+        return copy.stream()
                 .filter(s -> !s.isClosed())
                 .sorted(java.util.Comparator.comparingInt(TabSession::getTabOrder))
                 .collect(Collectors.toList());
     }
 
     public List<TabSession> getAllSessions() {
-        return new ArrayList<>(sessions.values());
+        synchronized (sessions) {
+            return new ArrayList<>(sessions.values());
+        }
     }
 }

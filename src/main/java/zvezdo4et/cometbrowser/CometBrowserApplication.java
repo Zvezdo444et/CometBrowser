@@ -5,6 +5,7 @@ import zvezdo4et.cometbrowser.model.TabSession;
 import zvezdo4et.cometbrowser.native_.WebView2GpuConfig;
 import zvezdo4et.cometbrowser.service.*;
 import zvezdo4et.cometbrowser.util.AppLogger;
+import zvezdo4et.cometbrowser.util.Theme;
 
 import javax.swing.*;
 import java.util.HashSet;
@@ -20,6 +21,9 @@ public class CometBrowserApplication {
         System.setProperty("awt.useSystemAAFontSettings", "on");
         System.setProperty("swing.aatext", "true");
         System.setProperty("sun.java2d.uiScale.enabled", "true");
+        // §4.2: noerasebackground отключает стирание фона AWT перед отрисовкой — убирает вспышки при ресайзе
+        System.setProperty("sun.awt.noerasebackground", "true");
+        System.setProperty("sun.java2d.d3d", "true");
 
         AppLogger.initialize();
 
@@ -31,7 +35,10 @@ public class CometBrowserApplication {
             SessionPersistenceService.getInstance().initialize();
             BookmarkManager.getInstance().initialize();
             WebView2GpuConfig.apply(SettingsManager.getInstance().isHardwareAccelerationEnabled());
-            pruneOrphanedProfiles();
+            // Автоочистка «профилей-сирот» отключена: при непрочитанном/битом
+            // sessions.json она удаляла с диска папку живой орбиты вместе с куками.
+            // Удаление орбиты пользователем и так идёт через ProfileManager.deleteProfile.
+            // pruneOrphanedProfiles();
         } catch (Exception e) {
             LOG.log(Level.SEVERE, "Failed to initialize", e);
             System.exit(1);
@@ -41,8 +48,10 @@ public class CometBrowserApplication {
                 WebViewEnvironmentManager.getInstance().destroyAll()));
 
         SwingUtilities.invokeLater(() -> {
+            Theme.apply(Theme.Palette.fromId(SettingsManager.getInstance().getThemeId()));
             MainWindow window = new MainWindow(startupTarget);
             window.setVisible(true);
+            UpdateChecker.check(window, false);
         });
     }
 
